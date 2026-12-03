@@ -4,6 +4,7 @@ const { downloadContentFromMessage } = require("@whiskeysockets/baileys");
 const { writeFile, unlink } = require("fs/promises");
 const { errorHandler } = require("../lib/functions");
 const { exec } = require("child_process");
+const { ensureTempDirectory, tempPath } = require("../lib/temp");
 
 module.exports.run = async (sock, msg, args) => {
     const s =
@@ -23,7 +24,10 @@ module.exports.run = async (sock, msg, args) => {
         for await (const chunk of w) {
             buffer = Buffer.concat([buffer, chunk]);
         }
-        await writeFile("./temp/w.webp", buffer);
+        await ensureTempDirectory();
+        const inputPath = tempPath("w.webp");
+        const outputPath = tempPath("w.mp4");
+        await writeFile(inputPath, buffer);
         exec(`${py_cmd_vid}`, async (error, stdout, stderr) => {
             if (error) {
                 await errorHandler(sock, msg, module.exports.config.name, error);
@@ -33,12 +37,12 @@ module.exports.run = async (sock, msg, args) => {
                 msg.key.remoteJid,
                 {
                     caption: "w",
-                    video: { url: "./temp/w.mp4" },
+                    video: { url: outputPath },
                 },
                 { quoted: msg },
             );
-            await unlink("./temp/w.mp4");
-            await unlink("./temp/w.webp");
+            await unlink(outputPath);
+            await unlink(inputPath);
         });
     } catch (e) {
         await errorHandler(sock, msg, module.exports.config.name, e);

@@ -1,0 +1,138 @@
+<div class="app-shell">
+  <aside class="sidebar">
+    <a class="brand" href="/admin/" aria-label="CyopnBot panel">
+      <span class="brand-mark">C</span>
+      <span><strong>CyopnBot</strong><small>CONTROL CENTER</small></span>
+    </a>
+    <div class="nav-label">ESPACIO DE TRABAJO</div>
+    <nav aria-label="Navegación principal">
+      <button [class.active]="section === 'overview'" (click)="section = 'overview'"><span>◫</span> Resumen</button>
+      <button [class.active]="section === 'access'" (click)="section = 'access'"><span>♙</span> Acceso <i *ngIf="pendingUsers">{{ pendingUsers }}</i></button>
+      <button [class.active]="section === 'commands'" (click)="section = 'commands'"><span>⌘</span> Comandos</button>
+      <button [class.active]="section === 'activity'" (click)="section = 'activity'"><span>⌁</span> Actividad</button>
+      <button [class.active]="section === 'system'" (click)="section = 'system'"><span>⚙</span> Sistema</button>
+    </nav>
+    <div class="sidebar-bottom">
+      <div class="bot-state"><span class="pulse" [class.offline]="connectionLabel !== 'Conectado'"></span><span><strong>{{ connectionLabel }}</strong><small>Estado del bot</small></span></div>
+      <button class="nav-button" (click)="toggleTheme()"><span>◐</span> Cambiar tema <span class="nav-shortcut">◑</span></button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="breadcrumbs">CyopnBot <span>/</span> <strong>{{ section === 'overview' ? 'Resumen' : section === 'access' ? 'Acceso' : section === 'commands' ? 'Comandos' : section === 'activity' ? 'Actividad' : 'Sistema' }}</strong></div>
+      <div class="top-actions">
+        <span class="connection"><span class="pulse" [class.offline]="connectionLabel !== 'Conectado'"></span>{{ connectionLabel }}</span>
+        <button class="icon-button" aria-label="Actualizar" title="Actualizar datos" (click)="refresh()"><span>↻</span></button>
+      </div>
+    </header>
+
+    <section class="content">
+      <div class="page-heading">
+        <div><p class="eyebrow">PANEL DE ADMINISTRACIÓN</p><h1>{{ section === 'overview' ? 'Resumen general' : section === 'access' ? 'Acceso y usuarios' : section === 'commands' ? 'Comandos' : section === 'activity' ? 'Actividad' : 'Sistema' }}</h1><p class="subheading">Administra tu bot y consulta su actividad en tiempo real.</p></div>
+        <button class="button secondary refresh-button" (click)="refresh()" [disabled]="loading">↻ <span>Actualizar</span></button>
+      </div>
+
+      <div *ngIf="error" class="alert error" role="alert">{{ error }}<button aria-label="Cerrar" (click)="error = ''">×</button></div>
+      <div *ngIf="notice" class="alert success" role="status">{{ notice }}<button aria-label="Cerrar" (click)="notice = ''">×</button></div>
+      <div *ngIf="loading" class="loading"><span class="spinner"></span> Cargando datos del bot…</div>
+
+      <ng-container *ngIf="data && !loading">
+        <ng-container [ngSwitch]="section">
+          <div *ngSwitchCase="'overview'" class="stack">
+            <section class="stats-grid">
+              <article class="stat-card"><span class="stat-icon teal">▣</span><div><span class="stat-label">Mensajes hoy</span><strong>{{ todayMessages() | number }}</strong><small>Actividad registrada</small></div></article>
+              <article class="stat-card"><span class="stat-icon violet">⌘</span><div><span class="stat-label">Comandos disponibles</span><strong>{{ data.commands.length }}</strong><small>{{ enabledCommands() }} activos</small></div></article>
+              <article class="stat-card"><span class="stat-icon amber">♙</span><div><span class="stat-label">Solicitudes pendientes</span><strong>{{ pendingUsers }}</strong><small>Requieren autorización</small></div></article>
+              <article class="stat-card"><span class="stat-icon blue">▤</span><div><span class="stat-label">Grupos registrados</span><strong>{{ groups.length }}</strong><small>Sincronizados con WhatsApp</small></div></article>
+            </section>
+            <div class="section-grid">
+              <section class="card">
+                <div class="card-heading"><div><p class="eyebrow">ÚLTIMOS 7 DÍAS</p><h2>Mensajes recibidos</h2></div><button class="text-button" (click)="section = 'activity'">Ver actividad →</button></div>
+                <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Total</th><th>En grupos</th><th>Directos</th></tr></thead><tbody><tr *ngFor="let row of messageDays"><td>{{ row[0] }}</td><td>{{ row[1].total || 0 | number }}</td><td>{{ row[1].groups || 0 | number }}</td><td>{{ row[1].direct || 0 | number }}</td></tr><tr *ngIf="!messageDays.length"><td colspan="4" class="empty">Todavía no hay métricas.</td></tr></tbody></table></div>
+              </section>
+              <section class="card">
+                <div class="card-heading"><div><p class="eyebrow">ESTADO ACTUAL</p><h2>Operación del bot</h2></div><span class="status-pill" [class.status-down]="connectionLabel !== 'Conectado'">{{ connectionLabel }}</span></div>
+                <div class="status-list">
+                  <div><span>Tiempo activo</span><strong>{{ uptimeLabel() }}</strong></div>
+                  <div><span>Grupos conocidos</span><strong>{{ data.operationalStatus['groupCount'] || 0 }}</strong></div>
+                  <div><span>Última sincronización</span><strong>{{ formatDate(data.operationalStatus['lastGroupSyncAt']) }}</strong></div>
+                  <div><span>Último evento de grupo</span><strong>{{ formatDate(data.operationalStatus['lastGroupEventAt']) }}</strong></div>
+                </div>
+                <p *ngIf="data.operationalStatus['groupSyncError']" class="inline-warning">{{ data.operationalStatus['groupSyncError'] }}</p>
+              </section>
+            </div>
+            <section class="card">
+              <div class="card-heading"><div><p class="eyebrow">ACCESO RÁPIDO</p><h2>Solicitudes por revisar</h2></div><button class="text-button" (click)="section = 'access'">Administrar acceso →</button></div>
+              <div *ngIf="!pendingUsers" class="empty-block">No hay solicitudes pendientes de autorización.</div>
+              <div *ngFor="let user of users.slice(0, 5)" class="pending-row">
+                <span class="avatar">{{ (user.name || user.id || '?').slice(0, 1).toUpperCase() }}</span><div class="person-detail"><strong>{{ user.name || 'Persona sin nombre' }}</strong><small>{{ user.id }}</small></div><span class="badge pending" *ngIf="isPending(user)">Pendiente</span><button *ngIf="isPending(user)" class="button small" [disabled]="busy" (click)="perform('approve-user', { userId: user.id }, 'Usuario autorizado.')">Autorizar</button>
+              </div>
+            </section>
+          </div>
+
+          <div *ngSwitchCase="'access'" class="stack">
+            <section class="card access-mode">
+              <div><p class="eyebrow">POLÍTICA DE ACCESO</p><h2>Modo de autorización</h2><p class="muted">En lista blanca, autoriza explícitamente a las personas o grupos permitidos.</p></div>
+              <div class="mode-control"><span class="mode-name">{{ data.config.authorizationMode === 'whitelist' ? 'Lista blanca' : 'Lista negra' }}</span><button class="button secondary" [disabled]="busy" (click)="perform('authorization-mode', { mode: data.config.authorizationMode === 'whitelist' ? 'blacklist' : 'whitelist' }, 'Modo de autorización actualizado.')">Cambiar a {{ data.config.authorizationMode === 'whitelist' ? 'lista negra' : 'lista blanca' }}</button></div>
+            </section>
+            <section class="card">
+              <div class="card-heading"><div><p class="eyebrow">DIRECTORIO</p><h2>Grupos y personas</h2></div><span class="count-label">{{ directoryTab === 'groups' ? filteredGroups.length : filteredUsers.length }} registros</span></div>
+              <div class="directory-tools"><div class="tabs"><button [class.selected]="directoryTab === 'groups'" (click)="directoryTab = 'groups'">Grupos <span>{{ groups.length }}</span></button><button [class.selected]="directoryTab === 'users'" (click)="directoryTab = 'users'">Personas <span>{{ users.length }}</span></button></div><input class="input search-input" [(ngModel)]="search" placeholder="Buscar por nombre o ID…" aria-label="Buscar"></div>
+              <div *ngIf="directoryTab === 'groups'" class="group-list">
+                <details *ngFor="let group of filteredGroups" class="group-item">
+                  <summary><span class="group-avatar">#</span><span class="person-detail"><strong>{{ group.name || 'Grupo sin nombre' }}</strong><small>{{ group.id }} · {{ participants(group).length }} participantes</small></span><span class="badge" [class.allowed]="isGroupEnabled(group)" [class.blocked]="!isGroupEnabled(group)">{{ isGroupEnabled(group) ? 'Permitido' : 'Bloqueado' }}</span><span class="chevron">⌄</span></summary>
+                  <div class="group-content"><div class="group-actions"><button class="button small" [class.danger]="isGroupEnabled(group)" [disabled]="busy" (click)="perform('group', { groupId: group.id, enabled: isGroupEnabled(group) ? 'false' : 'true' }, 'Acceso del grupo actualizado.')">{{ isGroupEnabled(group) ? 'Bloquear grupo' : 'Permitir grupo' }}</button><button class="button small secondary" [disabled]="busy" (click)="perform('group-setting', { groupId: group.id, setting: 'rank', value: settingEnabled(group, 'rank') ? 'false' : 'true' }, 'Configuración de niveles actualizada.')">{{ settingEnabled(group, 'rank') ? 'Desactivar niveles' : 'Activar niveles' }}</button><span class="muted">Niveles {{ settingEnabled(group, 'rank') ? 'activados' : 'desactivados' }}</span></div>
+                    <h3>Participantes</h3><div *ngIf="!participants(group).length" class="empty">Sin participantes registrados.</div>
+                    <div *ngFor="let user of participants(group)" class="participant-row"><span class="avatar small-avatar">{{ (user.name || user.id || '?').slice(0, 1).toUpperCase() }}</span><span class="person-detail"><strong>{{ user.name || 'Persona sin nombre' }}</strong><small>{{ user.id }}</small></span><span class="badge" [class.blocked]="group.blockedUsers?.includes(user.id)" [class.allowed]="!group.blockedUsers?.includes(user.id)">{{ group.blockedUsers?.includes(user.id) ? 'Bloqueado aquí' : 'Permitido aquí' }}</span><button class="text-button" [disabled]="busy" (click)="perform('participant', { groupId: group.id, userId: user.id, blocked: group.blockedUsers?.includes(user.id) ? 'false' : 'true' }, 'Acceso del participante actualizado.')">{{ group.blockedUsers?.includes(user.id) ? 'Permitir' : 'Bloquear' }}</button></div>
+                  </div>
+                </details>
+                <p *ngIf="!filteredGroups.length" class="empty-block">No hay grupos que coincidan con la búsqueda.</p>
+              </div>
+              <div *ngIf="directoryTab === 'users'" class="table-wrap"><table><thead><tr><th>Persona</th><th>Grupos</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>
+                <tr *ngFor="let user of filteredUsers"><td><div class="table-person"><span class="avatar">{{ (user.name || user.id || '?').slice(0, 1).toUpperCase() }}</span><span><strong>{{ user.name || 'Persona sin nombre' }}</strong><small>{{ user.id }} · {{ formatDate(user.lastSeen) }}</small></span></div></td><td>{{ user.groupIds?.length || 0 }}</td><td><span class="badge" [class.pending]="userStatus(user) === 'Pendiente'" [class.blocked]="userStatus(user) === 'Bloqueado'" [class.allowed]="userStatus(user) === 'Permitido'">{{ userStatus(user) }}</span></td><td class="actions-cell"><button *ngIf="isPending(user)" class="button small" [disabled]="busy" (click)="perform('approve-user', { userId: user.id }, 'Usuario autorizado.')">Autorizar</button><button class="button small secondary" [class.danger]="!isUserBlocked(user)" [disabled]="busy" (click)="perform('user', { userId: user.id, allowed: isUserBlocked(user) ? 'true' : 'false' }, 'Acceso de la persona actualizado.')">{{ isUserBlocked(user) ? 'Permitir' : 'Bloquear' }}</button></td></tr>
+                <tr *ngIf="!filteredUsers.length"><td colspan="4" class="empty">No hay personas que coincidan con la búsqueda.</td></tr>
+              </tbody></table></div>
+            </section>
+          </div>
+
+          <div *ngSwitchCase="'commands'" class="stack">
+            <section class="card">
+              <div class="card-heading"><div><p class="eyebrow">CONTROL DEL BOT</p><h2>Comandos disponibles</h2><p class="muted">Desactiva temporalmente un comando sin detener el bot.</p></div><span class="count-label">{{ data.commands.length }} comandos</span></div>
+              <div class="command-list"><article *ngFor="let command of data.commands" class="command-row"><span class="command-icon">⌘</span><div class="person-detail"><strong>{{ command.name }}</strong><small>{{ command.description || 'Sin descripción.' }}</small><small>Alias: {{ command.alias?.join(', ') || 'ninguno' }} · {{ commandUsage[command.name] || 0 }} usos</small></div><span class="badge" [class.allowed]="isCommandEnabled(command.name)" [class.blocked]="!isCommandEnabled(command.name)">{{ isCommandEnabled(command.name) ? 'Activo' : 'Desactivado' }}</span><button class="switch" role="switch" [attr.aria-checked]="isCommandEnabled(command.name)" [class.on]="isCommandEnabled(command.name)" [disabled]="busy" (click)="setCommand(command.name, !isCommandEnabled(command.name))"><span></span></button></article></div>
+            </section>
+          </div>
+
+          <div *ngSwitchCase="'activity'" class="stack">
+            <section class="card">
+              <div class="card-heading"><div><p class="eyebrow">ANÁLISIS</p><h2>Métricas y exportación</h2></div><a class="button secondary" [href]="csvUrl()">↓ Descargar CSV</a></div>
+              <form class="filters" (ngSubmit)="applyMetricFilters()"><label>Desde<input class="input" type="date" name="from" [(ngModel)]="from"></label><label>Hasta<input class="input" type="date" name="to" [(ngModel)]="to"></label><label>Grupo<input class="input" name="groupId" [(ngModel)]="groupId" placeholder="ID o direct"></label><label>Comando<input class="input" name="command" [(ngModel)]="commandFilter" placeholder="Todos"></label><button class="button" type="submit">Aplicar filtros</button></form>
+              <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Total</th><th>En grupos</th><th>Directos</th></tr></thead><tbody><tr *ngFor="let row of messageDays"><td>{{ row[0] }}</td><td>{{ row[1].total || 0 | number }}</td><td>{{ row[1].groups || 0 | number }}</td><td>{{ row[1].direct || 0 | number }}</td></tr><tr *ngIf="!messageDays.length"><td colspan="4" class="empty">No hay mensajes en este rango.</td></tr></tbody></table></div>
+            </section>
+            <section class="card"><div class="card-heading"><div><p class="eyebrow">USO DE COMANDOS</p><h2>Comandos más utilizados</h2></div><span class="count-label">Top 10</span></div><div class="table-wrap"><table><thead><tr><th>Comando</th><th>Usos</th></tr></thead><tbody><tr *ngFor="let entry of topCommands()"><td><strong>{{ entry[0] }}</strong></td><td>{{ entry[1] | number }}</td></tr><tr *ngIf="!topCommands().length"><td colspan="2" class="empty">Sin usos registrados.</td></tr></tbody></table></div></section>
+            <section class="card"><div class="card-heading"><div><p class="eyebrow">AUDITORÍA</p><h2>Bitácora administrativa</h2></div><span class="count-label">Últimas 25 acciones</span></div><div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Actor</th><th>Acción</th><th>Objetivo</th></tr></thead><tbody><tr *ngFor="let entry of data.audit.slice(0, 25)"><td>{{ formatDate(entry.timestamp) }}</td><td>{{ entry.actor }}</td><td>{{ entry.action }}</td><td>{{ entry.target }}</td></tr><tr *ngIf="!data.audit.length"><td colspan="4" class="empty">Sin acciones registradas.</td></tr></tbody></table></div></section>
+          </div>
+
+          <div *ngSwitchCase="'system'" class="section-grid">
+            <section class="card">
+              <div class="card-heading"><div><p class="eyebrow">SERVICIO</p><h2>Estado operativo</h2></div><span class="status-pill" [class.status-down]="connectionLabel !== 'Conectado'">{{ connectionLabel }}</span></div>
+              <div class="status-list">
+                <div><span>Tiempo activo</span><strong>{{ uptimeLabel() }}</strong></div><div><span>Conectado desde</span><strong>{{ formatDate(data.operationalStatus['connectedAt']) }}</strong></div><div><span>Última conexión</span><strong>{{ formatDate(data.operationalStatus['lastConnectedAt']) }}</strong></div><div><span>Última desconexión</span><strong>{{ formatDate(data.operationalStatus['lastDisconnectedAt']) }}</strong></div><div><span>Código de desconexión</span><strong>{{ data.operationalStatus['lastDisconnectCode'] || '—' }}</strong></div><div><span>Último intento de sincronización</span><strong>{{ formatDate(data.operationalStatus['lastGroupSyncAttemptAt']) }}</strong></div>
+              </div>
+              <p *ngIf="data.operationalStatus['groupSyncError']" class="inline-warning">{{ data.operationalStatus['groupSyncError'] }}</p>
+            </section>
+            <section class="card backup-card">
+              <div class="card-heading"><div><p class="eyebrow">RECUPERACIÓN</p><h2>Respaldo de acceso</h2></div><span class="stat-icon blue">▤</span></div>
+              <p class="muted">El respaldo incluye configuración, grupos y personas. No contiene credenciales ni la sesión de WhatsApp.</p>
+              <button class="button secondary full-button" [disabled]="busy" (click)="downloadBackup()">↓ Descargar respaldo JSON</button>
+              <div class="divider"></div><label class="file-label" for="backupFile">Restaurar desde archivo</label><input id="backupFile" class="input file-input" type="file" accept="application/json,.json" (change)="backupFile = $any($event.target).files?.[0]"><button class="button danger full-button" [disabled]="busy" (click)="restoreBackup()">Restaurar respaldo</button>
+            </section>
+            <section class="card"><div class="card-heading"><div><p class="eyebrow">DIAGNÓSTICO</p><h2>Errores recientes</h2></div><span class="count-label">{{ data.errors.length }}</span></div><details *ngFor="let item of data.errors.slice(0, 8)" class="log-row"><summary>{{ item['id'] }}</summary><pre>{{ item['error'] || item['message'] || 'Sin detalle' }}</pre></details><p *ngIf="!data.errors.length" class="empty">No hay errores registrados.</p></section>
+            <section class="card"><div class="card-heading"><div><p class="eyebrow">COMUNIDAD</p><h2>Sugerencias</h2></div><span class="count-label">{{ data.suggestions.length }}</span></div><details *ngFor="let item of data.suggestions.slice(0, 8)" class="log-row"><summary>{{ item['groupId'] || 'Sin grupo' }} · {{ item['id'] }}</summary><p>{{ item['suggest'] || 'Sin texto' }}</p></details><p *ngIf="!data.suggestions.length" class="empty">No hay sugerencias registradas.</p></section>
+          </div>
+        </ng-container>
+      </ng-container>
+      <footer>CyopnBot <span>·</span> Los datos se actualizan automáticamente cada 15 segundos.</footer>
+    </section>
+  </main>
+</div>

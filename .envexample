@@ -14,7 +14,7 @@ bot=
 py_cmd_img=
 py_cmd_vid=
 # Credenciales de acceso
-ADMIN_PANEL_USER=
-ADMIN_PANEL_PASSWORD=
+admin_panel_user=
+admin_panel_password=
 # URL de la aplicación
-APP_URL=
+app_url=

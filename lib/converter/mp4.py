@@ -1,9 +1,12 @@
+from pathlib import Path
+
 from PIL import Image, ImageSequence
 from moviepy import ImageSequenceClip
 import numpy as np
 
 SCALE = 2
 
+temp_dir = Path(__file__).resolve().parents[2] / "temp"
 
 def upscale_even(image):
     if SCALE > 1:
@@ -17,7 +20,7 @@ def upscale_even(image):
     return image
 
 
-im = Image.open("./temp/w.webp")
+im = Image.open(temp_dir / "w.webp")
 frames = []
 durations = []
 for frame in ImageSequence.Iterator(im):
@@ -35,7 +38,7 @@ for frame, dur in zip(frames, durations):
     expanded_frames.extend([np.array(frame)] * repeat)
 clip = ImageSequenceClip(expanded_frames, fps=fps)
 clip.write_videofile(
-    "./temp/w.mp4",
+    str(temp_dir / "w.mp4"),
     codec="libx264",
     preset="slow",
     bitrate="2M",

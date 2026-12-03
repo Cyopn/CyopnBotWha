@@ -4,7 +4,7 @@ const { errorHandler } = require("../lib/functions");
 const { withYoutubeCookieFallback } = require("../lib/youtube");
 const { YtDlp } = require("ytdlp-nodejs");
 const fs = require("fs");
-const path = require("path");
+const { ensureTempDirectory, tempPath } = require("../lib/temp");
 
 module.exports.run = async (sock, msg, args) => {
     const arg =
@@ -56,11 +56,8 @@ module.exports.run = async (sock, msg, args) => {
             );
         }
         const tempname = `yt_formats_${Date.now()}`;
-        const tempDir = './temp';
-        if (!fs.existsSync(tempDir)) {
-            fs.mkdirSync(tempDir, { recursive: true });
-        }
-        const formatFilePath = path.join(tempDir, `${tempname}.json`);
+        await ensureTempDirectory();
+        const formatFilePath = tempPath(`${tempname}.json`);
         const formatData = {
             _metadata: {
                 url: arg,
@@ -72,7 +69,7 @@ module.exports.run = async (sock, msg, args) => {
         fs.writeFileSync(formatFilePath, JSON.stringify(formatData, null, 2));
 
         const port = process.env.port || 3000;
-        const baseUrl = process.env.APP_URL || `http://localhost:${port}`;
+        const baseUrl = process.env.app_url || `http://localhost:${port}`;
         const formatLink = `${baseUrl}/yt/formats/${tempname}.json`;
 
         await sock.sendMessage(

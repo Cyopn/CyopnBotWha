@@ -4,6 +4,7 @@ const { errorHandler } = require("../lib/functions");
 const { downloadContentFromMessage } = require("@whiskeysockets/baileys");
 const fs = require("fs");
 const ffmpeg = require("ffmpeg");
+const { ensureTempDirectory, tempPath } = require("../lib/temp");
 
 module.exports.run = async (sock, msg, args) => {
     try {
@@ -50,24 +51,27 @@ module.exports.run = async (sock, msg, args) => {
             { quoted: msg },
         );
         let w = await downloadContentFromMessage(m, type);
-        w.pipe(fs.createWriteStream(`./temp/video.mp4`)).once("finish", () => {
-            var process = new ffmpeg(`./temp/video.mp4`);
+        await ensureTempDirectory();
+        const videoPath = tempPath("video.mp4");
+        const audioPath = tempPath("video.mp3");
+        w.pipe(fs.createWriteStream(videoPath)).once("finish", () => {
+            var process = new ffmpeg(videoPath);
             process.then(function (video) {
-                video.fnExtractSoundToMP3(`./temp/video.mp3`, async function (error, file) {
+                video.fnExtractSoundToMP3(audioPath, async function (error, file) {
                     if (error) return await errorHandler(sock, msg, "toaudio", error);
                     await sock.sendMessage(
                         msg.key.remoteJid,
                         {
-                            audio: fs.readFileSync("./temp/video.mp3"),
+                            audio: fs.readFileSync(audioPath),
                             mimetype: "audio/mpeg",
                         },
                         { quoted: msg },
                     );
-                    while (fs.existsSync(`./temp/video.mp4`)) {
-                        fs.unlinkSync(`./temp/video.mp4`);
+                    while (fs.existsSync(videoPath)) {
+                        fs.unlinkSync(videoPath);
                     }
-                    while (fs.existsSync(`./temp/video.mp3`)) {
-                        fs.unlinkSync(`./temp/video.mp3`);
+                    while (fs.existsSync(audioPath)) {
+                        fs.unlinkSync(audioPath);
                     }
                 });
             }, async function (err) {

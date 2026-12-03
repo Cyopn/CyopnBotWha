@@ -22,7 +22,6 @@ const {
   setGroupUserBlocked,
   updateList,
 } = require("./lib/access.js");
-const { renderAdminPage } = require("./lib/admin_view.js");
 const { withYoutubeCookieFallback } = require("./lib/youtube.js");
 
 const getCookie = (request: express.Request, name: string) => {
@@ -65,7 +64,9 @@ function createApp(commandsMap: Map<string, { name: string, alias: string[], des
   const standardJsonParser = bodyParser.json();
   const restoreJsonParser = bodyParser.json({ limit: "15mb" });
   app.use((request: express.Request, response: express.Response, next: express.NextFunction) => {
-    const parser = request.path === "/admin/restore" ? restoreJsonParser : standardJsonParser;
+    const parser = request.path === "/admin/restore" || request.path === "/api/admin/restore"
+      ? restoreJsonParser
+      : standardJsonParser;
     parser(request, response, next);
   });
   app.use(
@@ -75,8 +76,8 @@ function createApp(commandsMap: Map<string, { name: string, alias: string[], des
   );
 
   const adminAuth = (request: express.Request, response: express.Response, next: express.NextFunction) => {
-    const expectedUser = process.env.ADMIN_PANEL_USER;
-    const expectedPassword = process.env.ADMIN_PANEL_PASSWORD;
+    const expectedUser = process.env.admin_panel_user;
+    const expectedPassword = process.env.admin_panel_password;
     if (!expectedUser || !expectedPassword) {
       return response.status(503).send("Panel no configurado.");
     }
@@ -121,6 +122,122 @@ function createApp(commandsMap: Map<string, { name: string, alias: string[], des
     }
     next();
   };
+  const loadAdminData = async (filters: { from: string; to: string; groupId: string; command: string }, csrfToken: string) => {
+    const registry = await getAccessRegistry();
+    const groupSettings = await getAllGroupSettings();
+    registry.groupSettings = groupSettings;
+    registry.groups = Object.fromEntries(Object.entries(registry.groups).map(([id, group]) => [
+      id,
+      { ...(group as Record<string, any>), settings: groupSettings[id] || {} },
+    ]));
+    return {
+      ...registry,
+      csrfToken,
+      metrics: await getMetrics(filters),
+      metricsFilter: filters,
+      errors: await getRecentErrors(),
+      suggestions: await getSuggestions(),
+      audit: await getRecentAdminActions(),
+      operationalStatus: getOperationalStatus(),
+      commands: Array.from(commandsMap.values()).sort((a, b) => a.name.localeCompare(b.name)),
+    };
+  };
+  const setCsrfCookie = (request: express.Request, response: express.Response) => {
+    let csrfToken = getCookie(request, "cyopn_admin_csrf");
+    if (!/^[a-f0-9]{64}$/.test(csrfToken)) csrfToken = randomBytes(32).toString("hex");
+    const secureCookie = request.secure ? "; Secure" : "";
+    response.set("Set-Cookie", `cyopn_admin_csrf=${csrfToken}; Path=/; SameSite=Strict; HttpOnly${secureCookie}`);
+    response.set("Cache-Control", "no-store");
+    return csrfToken;
+  };
+  const adminActionError = (status: number, message: string) => {
+    const error = new Error(message);
+    Object.assign(error, { status });
+    throw error;
+  };
+  const booleanValue = (value: unknown) => value === true || value === "true"
+    ? true
+    : value === false || value === "false"
+      ? false
+      : undefined;
+  const performAdminAccessAction = async (body: Record<string, any>, actor: string) => {
+    const { action, list, value } = body;
+    let auditAction = "";
+    let target = "";
+    let notice = "";
+    if (action === "authorization-mode") {
+      if (!await setAuthorizationMode(body.mode)) adminActionError(400, "Modo de autorización inválido.");
+      auditAction = "authorization-mode";
+      target = body.mode;
+    } else if (action === "approve-user") {
+      if (!await approvePendingUser(body.userId)) adminActionError(409, "El usuario ya no está pendiente de autorización.");
+      auditAction = "user-approved";
+      target = body.userId;
+      notice = await notifyApprovedUser(body.userId) ? "approved" : "approved-notification-failed";
+    } else if (action === "group") {
+      const enabled = booleanValue(body.enabled);
+      if (enabled === undefined || !await setGroupEnabled(body.groupId, enabled)) {
+        adminActionError(400, "Grupo o estado inválido.");
+      }
+      auditAction = enabled ? "group-allowed" : "group-blocked";
+      target = body.groupId;
+    } else if (action === "participant") {
+      const blocked = booleanValue(body.blocked);
+      if (
+        blocked === undefined ||
+        !normalizeId(body.groupId) ||
+        !normalizeId(body.userId) ||
+        !await setGroupUserBlocked(body.groupId, body.userId, blocked)
+      ) {
+        adminActionError(400, "Grupo, persona o estado inválido.");
+      }
+      auditAction = blocked ? "participant-blocked" : "participant-allowed";
+      target = `${body.userId} @ ${body.groupId}`;
+    } else if (action === "group-setting") {
+      const settingValue = booleanValue(body.value);
+      if (
+        body.setting !== "rank" ||
+        settingValue === undefined ||
+        !normalizeId(body.groupId) ||
+        !await setGroupSetting(body.groupId, body.setting, settingValue)
+      ) {
+        adminActionError(400, "Configuración de grupo inválida.");
+      }
+      auditAction = "group-setting";
+      target = `${body.groupId}: ${body.setting}=${settingValue}`;
+    } else if (action === "user") {
+      const allowed = booleanValue(body.allowed);
+      if (allowed === undefined || !normalizeId(body.userId)) adminActionError(400, "Persona o estado inválido.");
+      await updateList("blacklistUsers", body.userId, allowed ? "remove" : "add");
+      auditAction = allowed ? "user-allowed" : "user-blocked";
+      target = body.userId;
+    } else if ((action === "add" || action === "remove") && ["blacklistGroups", "blacklistUsers"].includes(list)) {
+      if (!normalizeId(value)) adminActionError(400, "ID inválido.");
+      await updateList(list, value, action);
+      auditAction = action === "add" ? "blacklist-added" : "blacklist-removed";
+      target = `${list}: ${value}`;
+    } else {
+      adminActionError(400, "Acción administrativa desconocida.");
+    }
+    await recordAdminAction({ actor, action: auditAction, target });
+    return { notice };
+  };
+  const performCommandAction = async (body: Record<string, any>, actor: string) => {
+    const enabled = booleanValue(body.enabled);
+    if (
+      typeof body.command !== "string" ||
+      enabled === undefined ||
+      !Array.from(commandsMap.values()).some((item) => item.name === body.command)
+    ) {
+      adminActionError(400, "Comando o estado inválido.");
+    }
+    await setCommandEnabled(body.command, enabled);
+    await recordAdminAction({
+      actor,
+      action: enabled ? "command-enabled" : "command-disabled",
+      target: body.command,
+    });
+  };
   app.get("/", (request: express.Request, response: express.Response) => {
     response.json({ info: "En linea" });
   });
@@ -128,6 +245,17 @@ function createApp(commandsMap: Map<string, { name: string, alias: string[], des
   app.get("/access", adminAuth, async (request: express.Request, response: express.Response) => {
     try {
       response.json(await getAccessRegistry());
+    } catch (error) {
+      response.status(500).json({ error: String(error) });
+    }
+  });
+
+  app.get("/api/admin/bootstrap", adminAuth, async (request: express.Request, response: express.Response) => {
+    try {
+      const parsed = parseMetricFilters(request.query);
+      if ("error" in parsed) return response.status(400).json({ error: parsed.error });
+      const csrfToken = setCsrfCookie(request, response);
+      response.json(await loadAdminData(parsed.filters, csrfToken));
     } catch (error) {
       response.status(500).json({ error: String(error) });
     }
@@ -156,6 +284,28 @@ function createApp(commandsMap: Map<string, { name: string, alias: string[], des
         actor: response.locals.adminUser,
         action: "access-backup-restored",
         target: `${restored.groups} grupos, ${restored.users} usuarios`,
+      });
+
+      app.post("/api/admin/restore", adminAuth, csrfProtection, async (request: express.Request, response: express.Response) => {
+        let restored: { groups: number; users: number };
+        try {
+          restored = await restoreAccessBackup(request.body?.backup);
+        } catch (error) {
+          return response.status(400).json({ error: String(error) });
+        }
+        try {
+          await recordAdminAction({
+            actor: response.locals.adminUser,
+            action: "access-backup-restored",
+            target: `${restored.groups} grupos, ${restored.users} usuarios`,
+          });
+          response.json({ success: true, restored });
+        } catch (error) {
+          response.status(500).json({
+            error: `El respaldo fue restaurado, pero no se pudo registrar la acción administrativa: ${String(error)}`,
+            restored,
+          });
+        }
       });
       response.json({ success: true, restored });
     } catch (error) {
@@ -196,112 +346,55 @@ function createApp(commandsMap: Map<string, { name: string, alias: string[], des
     }
   });
 
-  app.get("/admin", adminAuth, async (request: express.Request, response: express.Response) => {
-    try {
-      const parsed = parseMetricFilters(request.query);
-      if ("error" in parsed) return response.status(400).send(parsed.error);
-      let csrfToken = getCookie(request, "cyopn_admin_csrf");
-      if (!/^[a-f0-9]{64}$/.test(csrfToken)) csrfToken = randomBytes(32).toString("hex");
-      const secureCookie = request.secure ? "; Secure" : "";
-      response.set("Set-Cookie", `cyopn_admin_csrf=${csrfToken}; Path=/admin; SameSite=Strict; HttpOnly${secureCookie}`);
-      response.set("Cache-Control", "no-store");
-      const registry = await getAccessRegistry();
-      registry.groupSettings = await getAllGroupSettings();
-      registry.groups = Object.fromEntries(Object.entries(registry.groups).map(([id, group]) => [id, { ...(group as Record<string, any>), settings: registry.groupSettings[id] || {} }]));
-      registry.metrics = await getMetrics(parsed.filters);
-      registry.metricsFilter = parsed.filters;
-      registry.errors = await getRecentErrors();
-      registry.suggestions = await getSuggestions();
-      registry.audit = await getRecentAdminActions();
-      registry.operationalStatus = getOperationalStatus();
-      registry.adminNotice = request.query.notice === "approved" || request.query.notice === "approved-notification-failed"
-        ? request.query.notice
-        : response.locals.adminNotice;
-      const commandList = Array.from(commandsMap.values()).sort((a, b) => a.name.localeCompare(b.name));
-      response.send(renderAdminPage({ ...registry, commands: commandList, csrfToken }));
-    } catch (error) {
-      response.status(500).send(String(error));
+  app.get("/admin", adminAuth, (request: express.Request, response: express.Response) => {
+    const indexPath = path.join(__dirname, "dist", "admin", "browser", "index.html");
+    if (!fs.existsSync(indexPath)) {
+      return response.status(503).send("La aplicación Angular no está compilada. Ejecuta npm run build:admin.");
     }
+    response.sendFile(indexPath);
   });
 
   app.post("/admin/access", adminAuth, csrfProtection, async (request: express.Request, response: express.Response) => {
     try {
-      const { action, list, value } = request.body || {};
-      let auditAction = "";
-      let target = "";
-      if (action === "authorization-mode" && !await setAuthorizationMode(request.body.mode)) {
-        return response.status(400).send("Modo de autorización inválido.");
-      }
-      if (action === "approve-user" && !await approvePendingUser(request.body.userId)) {
-        return response.status(409).send("El usuario ya no está pendiente de autorización.");
-      }
-      if (action === "authorization-mode") {
-        auditAction = "authorization-mode";
-        target = request.body.mode;
-      }
-      if (action === "approve-user") {
-        auditAction = "user-approved";
-        target = request.body.userId;
-        const notified = await notifyApprovedUser(request.body.userId);
-        response.locals.adminNotice = notified ? "approved" : "approved-notification-failed";
-      }
-      if (action === "group") {
-        await setGroupEnabled(request.body.groupId, request.body.enabled === "true");
-        auditAction = request.body.enabled === "true" ? "group-allowed" : "group-blocked";
-        target = request.body.groupId;
-      }
-      if (action === "participant") {
-        await setGroupUserBlocked(request.body.groupId, request.body.userId, request.body.blocked === "true");
-        auditAction = request.body.blocked === "true" ? "participant-blocked" : "participant-allowed";
-        target = `${request.body.userId} @ ${request.body.groupId}`;
-      }
-      if (action === "group-setting") {
-        await setGroupSetting(request.body.groupId, request.body.setting, request.body.value === "true");
-        auditAction = "group-setting";
-        target = `${request.body.groupId}: ${request.body.setting}=${request.body.value}`;
-      }
-      if (action === "user") {
-        await updateList("blacklistUsers", request.body.userId, request.body.allowed === "true" ? "remove" : "add");
-        auditAction = request.body.allowed === "true" ? "user-allowed" : "user-blocked";
-        target = request.body.userId;
-      }
-      if (action === "add" && ["blacklistGroups", "blacklistUsers"].includes(list)) {
-        await updateList(list, value, "add");
-        auditAction = "blacklist-added";
-        target = `${list}: ${value}`;
-      }
-      if (action === "remove" && ["blacklistGroups", "blacklistUsers"].includes(list)) {
-        await updateList(list, value, "remove");
-        auditAction = "blacklist-removed";
-        target = `${list}: ${value}`;
-      }
-      if (auditAction) {
-        await recordAdminAction({ actor: response.locals.adminUser, action: auditAction, target });
-      }
-      response.redirect(response.locals.adminNotice
-        ? `/admin?notice=${encodeURIComponent(response.locals.adminNotice)}`
-        : "/admin");
+      const result = await performAdminAccessAction(request.body || {}, response.locals.adminUser);
+      response.locals.adminNotice = result.notice;
+      response.redirect(result.notice ? `/admin?notice=${encodeURIComponent(result.notice)}` : "/admin");
     } catch (error) {
-      response.status(500).send(String(error));
+      const status = (error as { status?: number }).status || 500;
+      response.status(status).send(String(error));
+    }
+  });
+
+  app.post("/api/admin/access", adminAuth, csrfProtection, async (request: express.Request, response: express.Response) => {
+    try {
+      response.json(await performAdminAccessAction(request.body || {}, response.locals.adminUser));
+    } catch (error) {
+      const status = (error as { status?: number }).status || 500;
+      response.status(status).json({ error: String(error) });
     }
   });
 
   app.post("/admin/commands", adminAuth, csrfProtection, async (request: express.Request, response: express.Response) => {
     try {
-      const { command, enabled } = request.body || {};
-      if (Array.from(commandsMap.values()).some((item) => item.name === command)) {
-        await setCommandEnabled(command, enabled === "true");
-        await recordAdminAction({
-          actor: response.locals.adminUser,
-          action: enabled === "true" ? "command-enabled" : "command-disabled",
-          target: command,
-        });
-      }
+      await performCommandAction(request.body || {}, response.locals.adminUser);
       response.redirect("/admin");
     } catch (error) {
-      response.status(500).send(String(error));
+      const status = (error as { status?: number }).status || 500;
+      response.status(status).send(String(error));
     }
   });
+
+  app.post("/api/admin/commands", adminAuth, csrfProtection, async (request: express.Request, response: express.Response) => {
+    try {
+      await performCommandAction(request.body || {}, response.locals.adminUser);
+      response.json({ success: true });
+    } catch (error) {
+      const status = (error as { status?: number }).status || 500;
+      response.status(status).json({ error: String(error) });
+    }
+  });
+
+  app.use("/admin", adminAuth, express.static(path.join(__dirname, "dist", "admin", "browser"), { maxAge: "1h" }));
 
   app.use('/temp', express.static(path.join(__dirname, 'temp')));
 

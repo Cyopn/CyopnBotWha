@@ -12,6 +12,7 @@ const path = require("node:path");
 const { promisify } = require("node:util");
 const { execFile } = require("node:child_process");
 const ffmpeg = require("ffmpeg-static");
+const { ensureTempDirectory, tempDirectory } = require("../lib/temp");
 
 const execFileAsync = promisify(execFile);
 const MAX_SOUND_DURATION = 10;
@@ -51,7 +52,7 @@ const inspectAudio = async (audioPath) => {
 	return { audioBuffer, duration };
 };
 
-const convertToOggOpus = async (videoPath, tempDir, duration, useMp3) => {
+const convertToOggOpus = async (videoPath, tempDir, duration) => {
 	const audioPath = path.join(tempDir, "sound.ogg");
 	const commonArgs = [
 		"-y",
@@ -69,23 +70,6 @@ const convertToOggOpus = async (videoPath, tempDir, duration, useMp3) => {
 		"-ar",
 		"48000",
 	];
-	if (!useMp3) {
-		await execFileAsync(
-			ffmpeg,
-			[
-				...commonArgs,
-				"-c:a",
-				"libopus",
-				"-b:a",
-				"48k",
-				"-f",
-				"ogg",
-				audioPath,
-			],
-			{ maxBuffer: 8 * 1024 * 1024 },
-		);
-		return inspectAudio(audioPath);
-	}
 
 	const mp3Path = path.join(tempDir, "intermediate.mp3");
 	await execFileAsync(
@@ -149,13 +133,7 @@ const findMedia = (message) => {
 	return undefined;
 };
 
-module.exports.run = async function (sock, msg, args) {
-	const commandArgs = Array.isArray(args?.[0])
-		? args[0].map((argument) => String(argument).toLowerCase())
-		: typeof args?.[0] === "string"
-			? args[0].toLowerCase().split(/\s+/).filter(Boolean)
-			: [];
-	const useMp3Pipeline = commandArgs.includes("mp3");
+module.exports.run = async function (sock, msg) {
 	const quoted = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
 	const candidates = [findMedia(msg.message), findMedia(quoted)].filter(Boolean);
 	const source = candidates.find((candidate) => candidate.type === "video")
@@ -165,7 +143,7 @@ module.exports.run = async function (sock, msg, args) {
 		return sock.sendMessage(
 			msg.key.remoteJid,
 			{
-				text: `Envía o responde a un vídeo con audio usando *${prefix}stickeraudio*. Añade *mp3* si el sonido no se logra reproducir.`,
+				text: `Envía o responde a un vídeo con audio usando *${prefix}stickeraudio*.`,
 			},
 			{ quoted: msg },
 		);
@@ -211,11 +189,8 @@ module.exports.run = async function (sock, msg, args) {
 					: MAX_SOUND_DURATION,
 			),
 		);
-		const tempRoot = path.resolve("./temp");
-		await fsPromises.mkdir(tempRoot, { recursive: true });
-		const tempDir = await fsPromises.mkdtemp(
-			path.join(tempRoot, "sound-sticker-"),
-		);
+		await ensureTempDirectory();
+		const tempDir = await fsPromises.mkdtemp(path.join(tempDirectory, "sound-sticker-"));
 		try {
 			const videoPath = path.join(tempDir, "source.mp4");
 			await fsPromises.writeFile(videoPath, videoBuffer);
@@ -224,7 +199,6 @@ module.exports.run = async function (sock, msg, args) {
 					videoPath,
 					tempDir,
 					duration,
-					useMp3Pipeline,
 				);
 				await sendSoundSticker(
 					sock,
@@ -258,5 +232,5 @@ module.exports.config = {
 	name: "stickeraudio",
 	alias: ["sa"],
 	type: "misc",
-	description: "Crea un sticker con audio, añade mp3 si el sonido no se logra reproducir.",
+	description: "Crea un sticker con audio.",
 };

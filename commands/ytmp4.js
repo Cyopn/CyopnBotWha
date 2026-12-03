@@ -38,7 +38,7 @@ module.exports.run = async (sock, msg, args) => {
         const res = await ytmp4(arg);
         const fileName = path.basename(res.filePath);
         const port = process.env.port || 3000;
-        const baseUrl = process.env.APP_URL || `http://localhost:${port}`;
+        const baseUrl = process.env.app_url || `http://localhost:${port}`;
         const downloadLink = `${baseUrl}/temp/${fileName}`;
         await sock.sendMessage(
             msg.key.remoteJid,

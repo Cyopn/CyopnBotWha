@@ -3,6 +3,7 @@ const { prefix } = process.env;
 const { createAudioFile } = require("simple-tts-mp3");
 const fs = require("fs");
 const { errorHandler } = require("../lib/functions");
+const { ensureTempDirectory, tempPath } = require("../lib/temp");
 
 module.exports.run = async (sock, msg, args) => {
 	const lang = ["af", "sq", "de", "ar", "bn", "my", "bs", "bg", "km", "kn", "ca", "cs", "zh", "zh-TW", "si", "ko", "hr", "da", "sk", "es", "et", "fi", "fr", "el", "gu", "hi", "nl", "hu", "id", "en", "is", "it", "ja", "la", "lv", "ml", "ms", "mr", "ne", "no", "pl", "pt", "ro", "ru", "sr", "sw", "sv", "su", "tl", "th", "ta", "te", "tr", "uk", "ur", "vi"];
@@ -32,7 +33,8 @@ module.exports.run = async (sock, msg, args) => {
 					},
 					{ quoted: msg },
 				);
-			const file = await createAudioFile(arg.join(" "), './temp/tts', ln).catch(async (e) => { await errorHandler(sock, msg, 'tts', e); });
+			await ensureTempDirectory();
+			const file = await createAudioFile(arg.join(" "), tempPath("tts"), ln).catch(async (e) => { await errorHandler(sock, msg, 'tts', e); });
 			await sock.sendMessage(
 				msg.key.remoteJid,
 				{
@@ -44,7 +46,8 @@ module.exports.run = async (sock, msg, args) => {
 				{ quoted: msg },
 			);
 		} else {
-			const file = await createAudioFile(arg.join(" "), './temp/tts', 'es').catch(async (e) => { await errorHandler(sock, msg, 'tts', e); });
+			await ensureTempDirectory();
+			const file = await createAudioFile(arg.join(" "), tempPath("tts"), 'es').catch(async (e) => { await errorHandler(sock, msg, 'tts', e); });
 			await sock.sendMessage(
 				msg.key.remoteJid,
 				{
@@ -59,8 +62,8 @@ module.exports.run = async (sock, msg, args) => {
 	} catch (e) {
 		await errorHandler(sock, msg, module.exports.config.name, e);
 	}
-	while (fs.existsSync(`./temp/tts.mp3`)) {
-		fs.unlinkSync(`./temp/tts.mp3`);
+	while (fs.existsSync(tempPath("tts.mp3"))) {
+		fs.unlinkSync(tempPath("tts.mp3"));
 	}
 
 };

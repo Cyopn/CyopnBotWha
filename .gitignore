@@ -1,9 +1,11 @@
 config.json
 node_modules
+dist/
+.angular/
+out-tsc/
 package-lock.json
 media/audio/tts.mp3
 media/images/w.jpg
-media/temp/output.json
 commands/test.js
 db/
 **test.*
@@ -13,7 +15,7 @@ auth_info
 secrets.json
 info.txt
 logs.txt
-temp/**.**
+temp/
 env
 .eslintcache
 media_storage/**.**
