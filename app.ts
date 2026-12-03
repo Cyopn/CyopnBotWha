@@ -14,6 +14,7 @@ const {
   createAccessBackup,
   getAccessRegistry,
   normalizeId,
+  notifyApprovedUser,
   restoreAccessBackup,
   setAuthorizationMode,
   setCommandEnabled,
@@ -213,6 +214,9 @@ function createApp(commandsMap: Map<string, { name: string, alias: string[], des
       registry.suggestions = await getSuggestions();
       registry.audit = await getRecentAdminActions();
       registry.operationalStatus = getOperationalStatus();
+      registry.adminNotice = request.query.notice === "approved" || request.query.notice === "approved-notification-failed"
+        ? request.query.notice
+        : response.locals.adminNotice;
       const commandList = Array.from(commandsMap.values()).sort((a, b) => a.name.localeCompare(b.name));
       response.send(renderAdminPage({ ...registry, commands: commandList, csrfToken }));
     } catch (error) {
@@ -238,6 +242,8 @@ function createApp(commandsMap: Map<string, { name: string, alias: string[], des
       if (action === "approve-user") {
         auditAction = "user-approved";
         target = request.body.userId;
+        const notified = await notifyApprovedUser(request.body.userId);
+        response.locals.adminNotice = notified ? "approved" : "approved-notification-failed";
       }
       if (action === "group") {
         await setGroupEnabled(request.body.groupId, request.body.enabled === "true");
@@ -272,7 +278,9 @@ function createApp(commandsMap: Map<string, { name: string, alias: string[], des
       if (auditAction) {
         await recordAdminAction({ actor: response.locals.adminUser, action: auditAction, target });
       }
-      response.redirect("/admin");
+      response.redirect(response.locals.adminNotice
+        ? `/admin?notice=${encodeURIComponent(response.locals.adminNotice)}`
+        : "/admin");
     } catch (error) {
       response.status(500).send(String(error));
     }

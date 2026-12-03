@@ -8,6 +8,7 @@ const {
     getConfig,
     getMessageIds,
     isOwner,
+    notifyApprovedUser,
     setAuthorizationMode,
     updateList,
 } = require("../lib/access");
@@ -67,12 +68,16 @@ module.exports.run = async (sock, msg, args) => {
                 }, { quoted: msg });
             }
             const approved = await approvePendingUser(userId);
+            let notified = false;
             if (approved) {
                 await recordAdminAction({ actor: getMessageIds(msg).userId, action: "user-approved", target: userId });
+                notified = await notifyApprovedUser(userId, sock);
             }
             return sock.sendMessage(msg.key.remoteJid, {
                 text: approved
-                    ? `Usuario autorizado: ${userId}.`
+                    ? notified
+                        ? `Usuario autorizado y notificado: ${userId}.`
+                        : `Usuario autorizado: ${userId}, pero no se pudo enviarle la notificación. Revisa la conexión del bot.`
                     : `No se encontró un usuario pendiente con ID ${userId}.`,
             }, { quoted: msg });
         }

@@ -16,7 +16,7 @@ const { msgStorage } = require("./lib/functions.js");
 const { processGroup, evalLevel } = require("./lib/db.js");
 const { recordCommandMetric, recordMessageMetric } = require("./lib/admin_data.js");
 const { recordGroupEvent, updateConnectionStatus, updateGroupSyncStatus } = require("./lib/admin_status.js");
-const { isAuthorized, isCommandEnabled, isTrackableMessage, registerAccessMessage, syncGroupMetadata, syncGroupParticipants } = require("./lib/access.js");
+const { isAuthorized, isCommandEnabled, isTrackableMessage, registerAccessMessage, setAccessSocket, syncGroupMetadata, syncGroupParticipants } = require("./lib/access.js");
 const { prefix, owner, channel, bot } = process.env;
 
 const msgRetryCounterCache = new NodeCache<any>()
@@ -51,6 +51,7 @@ const startSock = async () => {
 		},
 		msgRetryCounterCache,
 	});
+	setAccessSocket(sock);
 
 	if (!sock.authState.creds.registered) {
 		await sleep(1000)
@@ -142,7 +143,6 @@ const startSock = async () => {
 					await registerAccessMessage(msg, sock);
 					await processGroup(msg);
 					await msgStorage(msg);
-					if (!(await isAuthorized(msg, sock))) continue;
 					const message = msg.message?.viewOnceMessage?.message
 						?.imageMessage?.caption
 						? msg.message?.viewOnceMessage?.message
@@ -222,6 +222,7 @@ const startSock = async () => {
 						}
 						if (cm !== undefined) {
 							if (!(await isCommandEnabled(commands.get(cm).name))) continue;
+							if (!(await isAuthorized(msg, sock))) continue;
 							await recordCommandMetric(commands.get(cm).name, msg);
 							const commFile = require(`./commands/${cm}`);
 							try {
