@@ -65,7 +65,9 @@ El servidor web se iniciará en el puerto configurado y el bot se conectará a W
 
 Los datos existentes en `db/` se importan automáticamente a `db/bot.sqlite` durante el primer inicio.
 
-Para migrar una instalación de producción que todavía usa JSON, detenga el bot, haga una copia de seguridad de `db/`, despliegue esta versión e instale sus dependencias. Desde la carpeta del proyecto, ejecute `npm run migrate:sqlite -- --confirm-stopped`; el script verifica la importación y conserva los JSON. Después puede iniciar el bot normalmente.
+SQLite guarda ahora cada entidad en tablas relacionales con columnas consultables: por ejemplo, `access_users`, `access_groups`, `access_user_groups`, `level_progress`, las tablas de métricas, `error_events`, `suggestions` y `admin_audit`. Los valores anidados que antes estaban en `value_json` se migran a columnas o tablas relacionadas; al terminar la importación se eliminan las tablas genéricas antiguas. Los JSON de origen se conservan como respaldo.
+
+Para migrar una instalación de producción, detenga el bot, haga una copia de seguridad de `db/`, despliegue esta versión e instale sus dependencias. Desde la carpeta del proyecto, ejecute `npm run migrate:sqlite -- --confirm-stopped`; el script verifica que todas las colecciones se importaron y que ya no existan las tablas antiguas con `value_json`. Después puede iniciar el bot normalmente.
 
 Al completar la vinculación se creará `auth_info`, que contiene la sesión de WhatsApp. Consérvela para no tener que vincular el número de nuevo y no la compartas.
 

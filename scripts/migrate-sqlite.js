@@ -18,19 +18,47 @@ const openDatabase = (filePath) =>
 const queryMigrationStatus = async (filePath) => {
     const database = await openDatabase(filePath);
     try {
-        return await new Promise((resolve, reject) => {
+        const collections = await new Promise((resolve, reject) => {
             database.all(
-                `SELECT migrations.collection,
-                    (SELECT COUNT(*) FROM json_roots WHERE collection = migrations.collection) +
-                    (SELECT COUNT(*) FROM json_children WHERE collection = migrations.collection) AS records
-                FROM json_migrations AS migrations
-                ORDER BY migrations.collection`,
-                (error, rows) => {
-                    if (error) reject(error);
-                    else resolve(rows);
-                },
+                "SELECT collection FROM collection_migrations ORDER BY collection",
+                (error, rows) => error ? reject(error) : resolve(rows),
             );
         });
+        const tableCounts = {
+            access: "access_groups + access_users + access_lists + access_commands",
+            groups: "group_settings",
+            level: "level_progress",
+            afk: "afk_status",
+            metrics: "message_metrics + message_group_metrics + command_metrics + command_group_metrics",
+            error: "error_events",
+            suggest: "suggestions",
+            admin_audit: "admin_audit",
+        };
+        const rows = [];
+        for (const { collection } of collections) {
+            const tables = tableCounts[collection];
+            let records = 0;
+            if (tables) {
+                for (const table of tables.split(" + ")) {
+                    const count = await new Promise((resolve, reject) => {
+                        database.get(`SELECT COUNT(*) AS count FROM ${table}`, (error, row) => {
+                            if (error) reject(error);
+                            else resolve(row.count);
+                        });
+                    });
+                    records += count;
+                }
+            }
+            rows.push({ collection, records });
+        }
+        const legacyTables = await new Promise((resolve, reject) => {
+            database.all(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('json_roots', 'json_children', 'json_migrations')",
+                (error, rows) => error ? reject(error) : resolve(rows),
+            );
+        });
+        if (legacyTables.length) throw new Error("La base conserva tablas SQLite antiguas con value_json.");
+        return rows;
     } finally {
         await new Promise((resolve, reject) => {
             database.close((error) => {
@@ -82,7 +110,7 @@ const main = async () => {
         const row = migrationStatus.find((status) => status.collection === collection);
         console.log(`- ${collection}: ${row.records} registros`);
     }
-    console.log("Los archivos JSON originales se conservaron.");
+    console.log("Las tablas antiguas con value_json se retiraron y los archivos JSON originales se conservaron.");
 };
 
 main().catch(async (error) => {
