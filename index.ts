@@ -17,26 +17,27 @@ const { processGroup, evalLevel } = require("./lib/db.js");
 const { recordCommandMetric, recordMessageMetric } = require("./lib/admin_data.js");
 const { recordGroupEvent, updateConnectionStatus, updateGroupSyncStatus } = require("./lib/admin_status.js");
 const { getGroupSubject, isAuthorized, isCommandEnabled, isTrackableMessage, registerAccessMessage, setAccessSocket, syncGroupMetadata, syncGroupParticipants } = require("./lib/access.js");
+const { initializeDatabases } = require("./lib/sqlite_db.js");
 const { prefix, owner, channel, bot } = process.env;
 
 const msgRetryCounterCache = new NodeCache<any>()
-const logger = P({ timestamp: () => `,"time":"${new Date().toJSON()}"` }, P.destination({ dest: './logs.txt', sync: true }))
-logger.level = 'trace'
+const logger = P({ timestamp: () => `,"time":"${new Date().toJSON()}"` }, P.destination({ dest: './logs.txt', sync: false }))
+logger.level = process.env.LOG_LEVEL || 'warn'
 
 let commands: Map<string, { name: string, alias: string[], description: string }> = new Map()
 
-fs.readdir(`./commands/`).then((files) => {
+const loadCommands = async () => {
+	const files = await fs.readdir(`./commands/`);
 	let jsfile = files.filter((f) => f.split(".").pop() === "js");
-	if (jsfile.length <= 0) return console.log("No se encontró ningún comando");
+	if (jsfile.length <= 0) {
+		console.log("No se encontró ningún comando");
+		return;
+	}
 	jsfile.forEach((f) => {
 		let pull = require(`./commands/${f}`);
 		commands.set((f.split(".")[0]), { "name": pull.config.name, "alias": pull.config.alias, "description": pull.config.description || "" })
 	});
-})
-
-createApp(commands).listen(process.env.port || 3000, () => {
-	console.log(`Servidor Express corriendo en el puerto ${process.env.port || 3000}`);
-});
+};
 
 const startSock = async () => {
 	const { state, saveCreds } = await useMultiFileAuthState('auth_info')
@@ -147,8 +148,8 @@ const startSock = async () => {
 						? new Date(messageTimestamp * 1000).toLocaleString("es-MX")
 						: "desconocido";
 					const receivedAt = new Date().toLocaleString("es-MX");
-					const subject = getGroupSubject(msg.key.remoteJid) || msg.key.remoteJid || "desconocido";
-					console.log(`Mensaje recibido y procesando | enviado=${sentAt} | recibido=${receivedAt} | chat=${chatType} | subject=${subject} | pushName=${msg.pushName || "desconocido"} | remitente=${sender} | tipo=${messageType}`);
+					const subject = await getGroupSubject(msg.key.remoteJid) || msg.key.remoteJid || "desconocido";
+					console.log(`Mensaje recibido | enviado=${sentAt} | recibido=${receivedAt} | chat=${chatType} | subject=${subject} | pushName=${msg.pushName || "desconocido"} | remitente=${sender} | tipo=${messageType}`);
 					await recordMessageMetric(msg);
 					await registerAccessMessage(msg, sock);
 					await processGroup(msg);
@@ -270,4 +271,16 @@ const startSockSafely = () => {
 	});
 };
 
-startSockSafely();
+const startServices = async () => {
+	await initializeDatabases();
+	await loadCommands();
+	createApp(commands).listen(process.env.port || 3000, () => {
+		console.log(`Servidor Express corriendo en el puerto ${process.env.port || 3000}`);
+	});
+	startSockSafely();
+};
+
+startServices().catch((error: unknown) => {
+	logger.fatal({ err: error }, "No se pudieron inicializar las bases de datos");
+	process.exit(1);
+});

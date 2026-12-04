@@ -123,8 +123,14 @@ function createApp(commandsMap: Map<string, { name: string, alias: string[], des
     next();
   };
   const loadAdminData = async (filters: { from: string; to: string; groupId: string; command: string }, csrfToken: string) => {
-    const registry = await getAccessRegistry();
-    const groupSettings = await getAllGroupSettings();
+    const [registry, groupSettings, metrics, errors, suggestions, audit] = await Promise.all([
+      getAccessRegistry(),
+      getAllGroupSettings(),
+      getMetrics(filters),
+      getRecentErrors(),
+      getSuggestions(),
+      getRecentAdminActions(),
+    ]);
     registry.groupSettings = groupSettings;
     registry.groups = Object.fromEntries(Object.entries(registry.groups).map(([id, group]) => [
       id,
@@ -133,11 +139,11 @@ function createApp(commandsMap: Map<string, { name: string, alias: string[], des
     return {
       ...registry,
       csrfToken,
-      metrics: await getMetrics(filters),
+      metrics,
       metricsFilter: filters,
-      errors: await getRecentErrors(),
-      suggestions: await getSuggestions(),
-      audit: await getRecentAdminActions(),
+      errors,
+      suggestions,
+      audit,
       operationalStatus: getOperationalStatus(),
       commands: Array.from(commandsMap.values()).sort((a, b) => a.name.localeCompare(b.name)),
     };

@@ -63,6 +63,10 @@ npm start
 
 El servidor web se iniciará en el puerto configurado y el bot se conectará a WhatsApp. La primera vez, si el número todavía no está vinculado, aparecerá un código de vinculación en la terminal. En WhatsApp, abra **Dispositivos vinculados**, elija **Vincular con el número de teléfono** e introduzca ese código.
 
+Los datos existentes en `db/` se importan automáticamente a `db/bot.sqlite` durante el primer inicio.
+
+Para migrar una instalación de producción que todavía usa JSON, detenga el bot, haga una copia de seguridad de `db/`, despliegue esta versión e instale sus dependencias. Desde la carpeta del proyecto, ejecute `npm run migrate:sqlite -- --confirm-stopped`; el script verifica la importación y conserva los JSON. Después puede iniciar el bot normalmente.
+
 Al completar la vinculación se creará `auth_info`, que contiene la sesión de WhatsApp. Consérvela para no tener que vincular el número de nuevo y no la compartas.
 
 Si ocurre algún fallo, reinicie con `Ctrl+c` y vuelva a iniciar con `npm start`. La raíz del servidor (`http://localhost:4000/`, si usa el puerto de la plantilla) muestra el estado básico de la aplicación.
