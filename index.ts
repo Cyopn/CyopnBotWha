@@ -315,7 +315,7 @@ const startServices = async () => {
 	createApp(commands).listen(process.env.port || 3000, () => {
 		console.log(`Servidor Express corriendo en el puerto ${process.env.port || 3000}`);
 	});
-	startSockSafely();
+	startSock();
 };
 
 startServices().catch((error: unknown) => {
