@@ -142,7 +142,12 @@ const startSock = async () => {
 					const sender = msg.key.participant || msg.key.remoteJid || "desconocido";
 					const chatType = msg.key.remoteJid?.endsWith("@g.us") ? "grupo" : "privado";
 					const messageType = Object.keys(msg.message || {})[0] || "desconocido";
-					console.log(`Mensaje recibido y procesando | chat=${chatType} (${msg.key.remoteJid || "desconocido"}) | remitente=${sender} | tipo=${messageType}`);
+					const messageTimestamp = Number(msg.messageTimestamp);
+					const sentAt = Number.isFinite(messageTimestamp) && messageTimestamp > 0
+						? new Date(messageTimestamp * 1000).toLocaleString("es-MX")
+						: "desconocido";
+					const receivedAt = new Date().toLocaleString("es-MX");
+					console.log(`Mensaje recibido y procesando | enviado=${sentAt} | recibido=${receivedAt} | chat=${chatType} (${msg.key.remoteJid || "desconocido"}) | remitente=${msg.pushName || sender} (${sender}) | tipo=${messageType}`);
 					await recordMessageMetric(msg);
 					await registerAccessMessage(msg, sock);
 					await processGroup(msg);
