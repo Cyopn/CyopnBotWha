@@ -139,6 +139,10 @@ const startSock = async () => {
 				for (const msg of upsert.messages) {
 					if (msg.key.fromMe) continue;
 					if (!isTrackableMessage(msg)) continue;
+					const sender = msg.key.participant || msg.key.remoteJid || "desconocido";
+					const chatType = msg.key.remoteJid?.endsWith("@g.us") ? "grupo" : "privado";
+					const messageType = Object.keys(msg.message || {})[0] || "desconocido";
+					console.log(`Mensaje recibido y procesando | chat=${chatType} (${msg.key.remoteJid || "desconocido"}) | remitente=${sender} | tipo=${messageType}`);
 					await recordMessageMetric(msg);
 					await registerAccessMessage(msg, sock);
 					await processGroup(msg);
@@ -223,6 +227,7 @@ const startSock = async () => {
 						if (cm !== undefined) {
 							if (!(await isCommandEnabled(commands.get(cm).name))) continue;
 							if (!(await isAuthorized(msg, sock))) continue;
+							console.log(`Procesando comando | comando=${commands.get(cm).name} | chat=${msg.key.remoteJid || "desconocido"}`);
 							await recordCommandMetric(commands.get(cm).name, msg);
 							const commFile = require(`./commands/${cm}`);
 							try {
