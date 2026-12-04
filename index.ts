@@ -16,7 +16,7 @@ const { msgStorage } = require("./lib/functions.js");
 const { processGroup, evalLevel } = require("./lib/db.js");
 const { recordCommandMetric, recordMessageMetric } = require("./lib/admin_data.js");
 const { recordGroupEvent, updateConnectionStatus, updateGroupSyncStatus } = require("./lib/admin_status.js");
-const { isAuthorized, isCommandEnabled, isTrackableMessage, registerAccessMessage, setAccessSocket, syncGroupMetadata, syncGroupParticipants } = require("./lib/access.js");
+const { getGroupSubject, isAuthorized, isCommandEnabled, isTrackableMessage, registerAccessMessage, setAccessSocket, syncGroupMetadata, syncGroupParticipants } = require("./lib/access.js");
 const { prefix, owner, channel, bot } = process.env;
 
 const msgRetryCounterCache = new NodeCache<any>()
@@ -147,7 +147,8 @@ const startSock = async () => {
 						? new Date(messageTimestamp * 1000).toLocaleString("es-MX")
 						: "desconocido";
 					const receivedAt = new Date().toLocaleString("es-MX");
-					console.log(`Mensaje recibido y procesando | enviado=${sentAt} | recibido=${receivedAt} | chat=${chatType} (${msg.key.remoteJid || "desconocido"}) | remitente=${msg.pushName || sender} (${sender}) | tipo=${messageType}`);
+					const subject = getGroupSubject(msg.key.remoteJid) || msg.key.remoteJid || "desconocido";
+					console.log(`Mensaje recibido y procesando | enviado=${sentAt} | recibido=${receivedAt} | chat=${chatType} | subject=${subject} | pushName=${msg.pushName || "desconocido"} | remitente=${sender} | tipo=${messageType}`);
 					await recordMessageMetric(msg);
 					await registerAccessMessage(msg, sock);
 					await processGroup(msg);
