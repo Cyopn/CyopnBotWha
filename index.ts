@@ -25,6 +25,26 @@ const logger = P({ timestamp: () => `,"time":"${new Date().toJSON()}"` }, P.dest
 logger.level = process.env.LOG_LEVEL || 'warn'
 
 let commands: Map<string, { name: string, alias: string[], description: string }> = new Map()
+let activeSocket: ReturnType<typeof makeWASocket> | undefined;
+let isStartingSocket = false;
+let reconnectTimer: NodeJS.Timeout | undefined;
+let reconnectAttempt = 0;
+
+const scheduleSocketReconnect = () => {
+	if (reconnectTimer) return;
+	const delay = Math.min(1000 * 2 ** reconnectAttempt, 30000);
+	reconnectAttempt += 1;
+	logger.warn({ delay }, "Programando reconexión.");
+	reconnectTimer = setTimeout(() => {
+		reconnectTimer = undefined;
+		if (activeSocket) return;
+		if (isStartingSocket) {
+			scheduleSocketReconnect();
+			return;
+		}
+		void startSockSafely();
+	}, delay);
+};
 
 const loadCommands = async () => {
 	const files = await fs.readdir(`./commands/`);
@@ -52,17 +72,10 @@ const startSock = async () => {
 		},
 		msgRetryCounterCache,
 	});
+	activeSocket = sock;
 	setAccessSocket(sock);
-
-	if (!sock.authState.creds.registered) {
-		await sleep(1000)
-		const code = await sock.requestPairingCode(bot)
-		console.log(`Codigo de verificacion: ${code}`)
-	}
-
-	console.log("Cliente listo");
 	sock.ev.process(async (events) => {
-		if (events['connection.update']) {
+		if (events['connection.update'] && activeSocket === sock) {
 			const update = events['connection.update']
 			const { connection, lastDisconnect } = update
 			if (connection) {
@@ -72,6 +85,12 @@ const startSock = async () => {
 				updateConnectionStatus(connection, disconnectCode);
 			}
 			if (connection === 'open') {
+				if (reconnectTimer) {
+					clearTimeout(reconnectTimer);
+					reconnectTimer = undefined;
+				}
+				reconnectAttempt = 0;
+				console.log("Cliente conectado.");
 				try {
 					const groups = await sock.groupFetchAllParticipating();
 					for (const metadata of Object.values(groups)) {
@@ -84,8 +103,10 @@ const startSock = async () => {
 				}
 			}
 			if (connection === 'close') {
+				activeSocket = undefined;
+				setAccessSocket(null);
 				if ((lastDisconnect?.error as Boom)?.output?.statusCode !== DisconnectReason.loggedOut) {
-					startSockSafely()
+					scheduleSocketReconnect();
 				} else {
 					console.log('Conexion cerrada, sin sesion.')
 				}
@@ -261,14 +282,31 @@ const startSock = async () => {
 			}
 		}
 	});
+	if (!sock.authState.creds.registered) {
+		await sleep(1000)
+		const code = await sock.requestPairingCode(bot)
+		console.log(`Codigo de verificacion: ${code}`)
+	}
 	return sock;
 };
 
-const startSockSafely = () => {
-	startSock().catch((error: unknown) => {
-		console.error("Error al iniciar el cliente:", error);
-		process.exit(1);
-	});
+const startSockSafely = async () => {
+	if (isStartingSocket || activeSocket) return;
+	isStartingSocket = true;
+	try {
+		await startSock();
+	} catch (error) {
+		logger.error({ err: error }, "Error al iniciar el cliente.");
+		if (activeSocket) {
+			const failedSocket = activeSocket;
+			activeSocket = undefined;
+			setAccessSocket(null);
+			failedSocket.end(error instanceof Error ? error : new Error(String(error)));
+		}
+		scheduleSocketReconnect();
+	} finally {
+		isStartingSocket = false;
+	}
 };
 
 const startServices = async () => {
