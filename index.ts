@@ -171,9 +171,15 @@ const startSock = async () => {
 						const messageType = Object.keys(msg.message || {})[0] || "desconocido";
 						const messageTimestamp = Number(msg.messageTimestamp);
 						const sentAt = Number.isFinite(messageTimestamp) && messageTimestamp > 0
-							? new Date(messageTimestamp * 1000).toLocaleString("es-MX")
+							? new Date(messageTimestamp * 1000).toLocaleString("es-MX", {
+								timeZone: "America/Mexico_City",
+								hour12: true,
+							})
 							: "desconocido";
-						const receivedAt = new Date().toLocaleString("es-MX");
+						const receivedAt = new Date().toLocaleString("es-MX", {
+							timeZone: "America/Mexico_City",
+							hour12: true,
+						});
 						const subject = await getGroupSubject(msg.key.remoteJid) || msg.key.remoteJid || "desconocido";
 						console.log(`Mensaje recibido | enviado=${sentAt} | recibido=${receivedAt} | chat=${chatType} | subject=${subject} | pushName=${msg.pushName || "desconocido"} | remitente=${sender} | tipo=${messageType}`);
 						await recordMessageMetric(msg);
