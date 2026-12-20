@@ -120,7 +120,7 @@ Si tiene algún problema, sugerencia o desea colaborar, contácteme:
 
 ## Desarrollo
 
-Escrito en JavaScript usando Node.js y el socket [@whiskeysockets/baileys](https://github.com/WhiskeySockets/Baileys) para controlar WhatsApp.
+Escrito en JavaScript usando Node.js y el socket [baileys](https://github.com/WhiskeySockets/Baileys) para controlar WhatsApp.
 
 ## Autor
 

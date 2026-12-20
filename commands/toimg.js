@@ -1,6 +1,6 @@
 require("dotenv").config();
 const { prefix, py_cmd_img } = process.env;
-const { downloadContentFromMessage } = require("@whiskeysockets/baileys");
+const { downloadContentFromMessage } = require("baileys");
 const { writeFile, unlink } = require("fs/promises");
 const { errorHandler } = require("../lib/functions");
 const { exec } = require("child_process");

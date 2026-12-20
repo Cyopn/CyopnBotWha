@@ -6,7 +6,7 @@ const {
 	sendSoundSticker,
 	cleanupSoundStickerTemp,
 } = require("../lib/functions");
-const { downloadContentFromMessage } = require("@whiskeysockets/baileys");
+const { downloadContentFromMessage } = require("baileys");
 const fsPromises = require("node:fs/promises");
 const path = require("node:path");
 const { promisify } = require("node:util");

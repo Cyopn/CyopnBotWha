@@ -1,7 +1,7 @@
 require("dotenv").config();
 const { prefix } = process.env;
 const { errorHandler, createStaticSticker, createAnimatedSticker } = require("../lib/functions");
-const { downloadContentFromMessage } = require("@whiskeysockets/baileys");
+const { downloadContentFromMessage } = require("baileys");
 const fs = require("fs");
 
 module.exports.run = async (sock, msg, args) => {

@@ -1,7 +1,7 @@
 require("dotenv").config();
 const { prefix } = process.env;
 const { errorHandler } = require("../lib/functions");
-const { downloadContentFromMessage } = require("@whiskeysockets/baileys");
+const { downloadContentFromMessage } = require("baileys");
 const fs = require("fs");
 const ffmpeg = require("ffmpeg");
 const { ensureTempDirectory, tempPath } = require("../lib/temp");
