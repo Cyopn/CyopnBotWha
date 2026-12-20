@@ -4,7 +4,7 @@ import makeWASocket, {
 	fetchLatestBaileysVersion,
 	makeCacheableSignalKeyStore,
 	useMultiFileAuthState,
-} from "@whiskeysockets/baileys";
+} from "baileys";
 import fs from "fs/promises";
 import NodeCache from '@cacheable/node-cache'
 import P from 'pino'

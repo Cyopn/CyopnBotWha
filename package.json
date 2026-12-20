@@ -87,6 +87,7 @@
         "msgpackr-extract@3.0.7": true,
         "sqlite3@6.0.1": true,
         "puppeteer@25.19.0": true,
-        "canvas@3.2.4": true
+        "canvas@3.2.4": true,
+        "baileys@7.2.4": true
     }
 }
