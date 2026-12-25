@@ -58,6 +58,6 @@ module.exports.run = async (sock, msg) => {
 module.exports.config = {
 	name: `edchat`,
 	alias: [`edc`],
-	type: `misc`,
+	type: `group`,
 	description: `Cambia el estado del chat a solo administradores o a todos los miembros del grupo.`,
 };

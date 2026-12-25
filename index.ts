@@ -14,9 +14,11 @@ import { createApp } from "./app";
 require("dotenv").config();
 const { msgStorage } = require("./lib/functions.js");
 const { processGroup, evalLevel } = require("./lib/db.js");
+const { handleGroupMessage, handleGroupParticipants } = require("./lib/group_features.js");
 const { recordCommandMetric, recordMessageMetric } = require("./lib/admin_data.js");
 const { recordGroupEvent, updateConnectionStatus, updateGroupSyncStatus } = require("./lib/admin_status.js");
 const { getGroupSubject, isAuthorized, isCommandEnabled, isTrackableMessage, registerAccessMessage, setAccessSocket, syncGroupMetadata, syncGroupParticipants } = require("./lib/access.js");
+const { invalidateAdministratorCache } = require("./lib/group_admin_auth.js");
 const { initializeDatabases } = require("./lib/sqlite_db.js");
 const { prefix, owner, channel, bot } = process.env;
 
@@ -157,7 +159,13 @@ const startSock = async () => {
 			if (events["group-participants.update"]) {
 				recordGroupEvent();
 				const { id, participants, action } = events["group-participants.update"];
+				invalidateAdministratorCache();
 				await syncGroupParticipants(id, participants, action);
+				try {
+					await handleGroupParticipants(sock, { id, participants, action });
+				} catch (error) {
+					logger.error({ err: error, group: id, action }, "No se pudo procesar la bienvenida o despedida del grupo");
+				}
 			}
 
 			if (events["messages.upsert"]) {
@@ -184,6 +192,12 @@ const startSock = async () => {
 						console.log(`Mensaje recibido | enviado=${sentAt} | recibido=${receivedAt} | chat=${chatType} | subject=${subject} | pushName=${msg.pushName || "desconocido"} | remitente=${sender} | tipo=${messageType}`);
 						await recordMessageMetric(msg);
 						await registerAccessMessage(msg, sock);
+						try {
+							if (await handleGroupMessage(sock, msg)) continue;
+						} catch (error) {
+							logger.error({ err: error, chat: msg.key.remoteJid }, "No se pudo aplicar la configuración anti-spam");
+							continue;
+						}
 						await processGroup(msg);
 						await msgStorage(msg);
 						const message = msg.message?.viewOnceMessage?.message

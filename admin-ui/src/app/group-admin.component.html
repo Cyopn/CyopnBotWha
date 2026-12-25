@@ -1,0 +1,137 @@
+<main class="portal-shell">
+  <header class="portal-header">
+    <a class="brand" href="/group-admin/" aria-label="CyopnBot administración de grupos">
+      <span class="brand-mark">C</span>
+      <span><strong>CyopnBot</strong><small>ADMINISTRACIÓN DE GRUPOS</small></span>
+    </a>
+    <button *ngIf="authenticated" class="button secondary" [disabled]="busy" (click)="logout()">Cerrar sesión</button>
+  </header>
+
+  <section class="portal-content">
+    <div *ngIf="error" class="alert error" role="alert">{{ error }}</div>
+    <div *ngIf="notice" class="alert success" role="status">{{ notice }}</div>
+
+    <section *ngIf="loading" class="portal-card portal-login">
+      <span class="spinner"></span>
+      <p class="muted">Verificando la sesión…</p>
+    </section>
+
+    <section *ngIf="!loading && !authenticated" class="portal-card portal-login">
+      <p class="eyebrow">ACCESO DE ADMINISTRADORES</p>
+      <h1>Configura tu grupo</h1>
+      <p class="muted">Verificamos tu número por WhatsApp y mostramos únicamente los grupos donde eres administrador.</p>
+
+      <form *ngIf="step === 'phone'" class="portal-form" (ngSubmit)="requestCode()">
+        <label for="phone">Número de WhatsApp con código de país</label>
+        <input
+          id="phone"
+          class="input"
+          type="tel"
+          name="phone"
+          [(ngModel)]="phone"
+          autocomplete="tel"
+          placeholder="521234567890"
+          required
+        >
+        <button class="button" type="submit" [disabled]="busy || !phone.trim()">
+          {{ busy ? 'Enviando…' : 'Enviar código por WhatsApp' }}
+        </button>
+      </form>
+
+      <form *ngIf="step === 'code'" class="portal-form" (ngSubmit)="verifyCode()">
+        <label for="code">Código de seis dígitos</label>
+        <input
+          id="code"
+          class="input code-input"
+          type="text"
+          name="code"
+          [(ngModel)]="code"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          maxlength="6"
+          pattern="[0-9]{6}"
+          required
+        >
+        <button class="button" type="submit" [disabled]="busy || code.length !== 6">
+          {{ busy ? 'Verificando…' : 'Verificar y entrar' }}
+        </button>
+        <button class="text-button" type="button" [disabled]="busy" (click)="step = 'phone'; code = ''">Cambiar número</button>
+      </form>
+
+      <p class="portal-note">El código vence en 5 minutos. La sesión termina después de 8 horas y se revoca si dejas de ser administrador.</p>
+    </section>
+
+    <ng-container *ngIf="!loading && authenticated">
+      <div class="portal-heading">
+        <div>
+          <p class="eyebrow">ADMINISTRADOR VERIFICADO</p>
+          <h1>Tus grupos</h1>
+          <p class="muted">Sesión vinculada al número {{ phone }}. Los cambios solo afectan los grupos que administras.</p>
+        </div>
+        <span class="count-label">{{ groups.length }} grupos</span>
+      </div>
+
+      <section *ngIf="!groups.length" class="portal-card">
+        <p class="muted">No se encontraron grupos donde seas administrador.</p>
+      </section>
+
+      <details *ngFor="let group of groups" class="portal-card portal-group">
+        <summary>
+          <span class="group-avatar">#</span>
+          <span class="person-detail">
+            <strong>{{ group.name || 'Grupo sin nombre' }}</strong>
+            <small>{{ group.id }}</small>
+          </span>
+          <span class="chevron">⌄</span>
+        </summary>
+
+        <div class="portal-settings">
+          <section class="feature-settings">
+            <div class="feature-heading">
+              <div><h2>Bienvenida</h2><p class="muted">Mensaje cuando una persona se une.</p></div>
+              <label class="toggle-label"><input type="checkbox" [(ngModel)]="group.settings.welcomeEnabled"> Activar</label>
+            </div>
+            <label [for]="'welcome-' + group.id">Mensaje <span>&#123;name&#125; (mención) y &#123;group&#125; son variables disponibles.</span></label>
+            <textarea [id]="'welcome-' + group.id" class="input portal-textarea" maxlength="500" [(ngModel)]="group.settings.welcomeMessage"></textarea>
+          </section>
+
+          <section class="feature-settings">
+            <div class="feature-heading">
+              <div><h2>Despedida</h2><p class="muted">Mensaje cuando una persona sale.</p></div>
+              <label class="toggle-label"><input type="checkbox" [(ngModel)]="group.settings.goodbyeEnabled"> Activar</label>
+            </div>
+            <label [for]="'goodbye-' + group.id">Mensaje <span>&#123;name&#125; y &#123;group&#125; son variables disponibles.</span></label>
+            <textarea [id]="'goodbye-' + group.id" class="input portal-textarea" maxlength="500" [(ngModel)]="group.settings.goodbyeMessage"></textarea>
+          </section>
+
+          <section class="feature-settings">
+            <div class="feature-heading">
+              <div><h2>Anti-spam</h2><p class="muted">Detecta ráfagas de mensajes por participante.</p></div>
+              <label class="toggle-label"><input type="checkbox" [(ngModel)]="group.settings.antiSpamEnabled"> Activar</label>
+            </div>
+            <div class="spam-options">
+              <label>Máximo de mensajes
+                <input class="input" type="number" min="3" max="30" [ngModel]="group.settings.antiSpamLimit" (ngModelChange)="updateLimit(group, $event)">
+              </label>
+              <label>En segundos
+                <input class="input" type="number" min="5" max="120" [ngModel]="group.settings.antiSpamWindowSeconds" (ngModelChange)="updateWindow(group, $event)">
+              </label>
+              <label>Acción
+                <select class="input" [(ngModel)]="group.settings.antiSpamAction">
+                  <option value="warn">Avisar</option>
+                  <option value="delete">Eliminar mensajes repetidos</option>
+                </select>
+              </label>
+            </div>
+            <p class="portal-note">La eliminación requiere que el bot tenga permisos de administrador; de lo contrario, enviará un aviso.</p>
+          </section>
+
+          <div class="portal-save">
+            <span class="muted">Las funciones quedan desactivadas hasta que las actives.</span>
+            <button class="button" [disabled]="busy" (click)="save(group)">{{ busy ? 'Guardando…' : 'Guardar cambios' }}</button>
+          </div>
+        </div>
+      </details>
+    </ng-container>
+  </section>
+</main>

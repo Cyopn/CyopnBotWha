@@ -45,6 +45,6 @@ module.exports.run = async (sock, msg, args) => {
 module.exports.config = {
     name: `edrank`,
     alias: [`er`],
-    type: `misc`,
+    type: `group`,
     description: `Activa/desactiva el sistema de niveles.`,
 };

@@ -5,7 +5,7 @@ import * as fs from "fs";
 import * as fsPromises from "fs/promises";
 import path from "path";
 
-const { getAllGroupSettings, setGroupSetting } = require("./lib/db.js");
+const { getAllGroupSettings, getGroupSettings, setGroupSetting } = require("./lib/db.js");
 const { getMetrics, getRecentErrors, getSuggestions } = require("./lib/admin_data.js");
 const { getRecentAdminActions, recordAdminAction } = require("./lib/admin_audit.js");
 const { getOperationalStatus } = require("./lib/admin_status.js");
@@ -20,8 +20,11 @@ const {
   setCommandEnabled,
   setGroupEnabled,
   setGroupUserBlocked,
+  sendGroupAdminSettingsNotification,
   updateList,
 } = require("./lib/access.js");
+const groupAdminAuth = require("./lib/group_admin_auth.js");
+const { clearGroupFeatureSettings } = require("./lib/group_features.js");
 const { withYoutubeCookieFallback } = require("./lib/youtube.js");
 
 const getCookie = (request: express.Request, name: string) => {
@@ -121,6 +124,120 @@ function createApp(commandsMap: Map<string, { name: string, alias: string[], des
       }
     }
     next();
+  };
+  const setGroupAdminCsrfCookie = (request: express.Request, response: express.Response) => {
+    const csrfToken = randomBytes(32).toString("hex");
+    const secureCookie = request.secure ? "; Secure" : "";
+    response.append(
+      "Set-Cookie",
+      `cyopn_group_admin_csrf=${csrfToken}; Path=/api/group-admin; SameSite=Strict; HttpOnly${secureCookie}`,
+    );
+    response.set("Cache-Control", "no-store");
+    return csrfToken;
+  };
+  const groupAdminCsrfProtection = (
+    request: express.Request,
+    response: express.Response,
+    next: express.NextFunction,
+  ) => {
+    const cookieToken = getCookie(request, "cyopn_group_admin_csrf");
+    const bodyToken = typeof request.body?.csrfToken === "string" ? request.body.csrfToken : "";
+    if (!/^[a-f0-9]{64}$/.test(cookieToken) || !/^[a-f0-9]{64}$/.test(bodyToken)) {
+      return response.status(403).json({ error: "Token CSRF inválido." });
+    }
+    if (!timingSafeEqual(Buffer.from(cookieToken), Buffer.from(bodyToken))) {
+      return response.status(403).json({ error: "Token CSRF inválido." });
+    }
+    const origin = request.get("origin");
+    if (origin) {
+      try {
+        if (new URL(origin).host !== request.get("host")) {
+          return response.status(403).json({ error: "Origen de solicitud inválido." });
+        }
+      } catch (_error) {
+        return response.status(403).json({ error: "Origen de solicitud inválido." });
+      }
+    }
+    next();
+  };
+  const groupAdminSession = async (
+    request: express.Request,
+    response: express.Response,
+    next: express.NextFunction,
+  ) => {
+    try {
+      const session = await groupAdminAuth.authenticate(getCookie(request, "cyopn_group_admin_session"));
+      if (!session) return response.status(401).json({ error: "La sesión expiró o ya no tienes permisos de administrador." });
+      response.locals.groupAdmin = session;
+      next();
+    } catch (error) {
+      console.error("No se pudo verificar la sesión de administrador de grupo:", error);
+      response.status(503).json({ error: "No se pudieron verificar los permisos con WhatsApp. Inténtalo más tarde." });
+    }
+  };
+  const setGroupAdminSessionCookie = (request: express.Request, response: express.Response, token: string) => {
+    const secureCookie = request.secure ? "; Secure" : "";
+    response.append(
+      "Set-Cookie",
+      `cyopn_group_admin_session=${token}; Path=/api/group-admin; Max-Age=28800; SameSite=Strict; HttpOnly${secureCookie}`,
+    );
+  };
+  const readGroupFeatureSettings = async (groupId: string) => {
+    const stored = await getGroupSettings(groupId);
+    return {
+      welcomeEnabled: stored.welcomeEnabled === true,
+      welcomeMessage: typeof stored.welcomeMessage === "string" ? stored.welcomeMessage : "¡Bienvenido/a {name} a {group}!",
+      goodbyeEnabled: stored.goodbyeEnabled === true,
+      goodbyeMessage: typeof stored.goodbyeMessage === "string" ? stored.goodbyeMessage : "{name} salió del grupo {group}.",
+      antiSpamEnabled: stored.antiSpamEnabled === true,
+      antiSpamLimit: Number.isInteger(Number(stored.antiSpamLimit)) ? Math.min(30, Math.max(3, Number(stored.antiSpamLimit))) : 5,
+      antiSpamWindowSeconds: Number.isInteger(Number(stored.antiSpamWindowSeconds)) ? Math.min(120, Math.max(5, Number(stored.antiSpamWindowSeconds))) : 10,
+      antiSpamAction: stored.antiSpamAction === "delete" ? "delete" : "warn",
+    };
+  };
+  const validateGroupFeatureSettings = (input: unknown) => {
+    if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+    const settings = input as Record<string, unknown>;
+    const booleanFields = ["welcomeEnabled", "goodbyeEnabled", "antiSpamEnabled"];
+    if (booleanFields.some((field) => typeof settings[field] !== "boolean")) return null;
+    const textFields = ["welcomeMessage", "goodbyeMessage"];
+    if (textFields.some((field) => typeof settings[field] !== "string" || String(settings[field]).length > 500)) return null;
+    const limit = Number(settings.antiSpamLimit);
+    const windowSeconds = Number(settings.antiSpamWindowSeconds);
+    if (!Number.isInteger(limit) || limit < 3 || limit > 30) return null;
+    if (!Number.isInteger(windowSeconds) || windowSeconds < 5 || windowSeconds > 120) return null;
+    if (!["warn", "delete"].includes(String(settings.antiSpamAction))) return null;
+    return {
+      welcomeEnabled: settings.welcomeEnabled,
+      welcomeMessage: settings.welcomeMessage,
+      goodbyeEnabled: settings.goodbyeEnabled,
+      goodbyeMessage: settings.goodbyeMessage,
+      antiSpamEnabled: settings.antiSpamEnabled,
+      antiSpamLimit: limit,
+      antiSpamWindowSeconds: windowSeconds,
+      antiSpamAction: settings.antiSpamAction,
+    };
+  };
+  const describeGroupFeatureChanges = (
+    previous: Record<string, unknown>,
+    next: Record<string, unknown>,
+  ) => {
+    const lines: string[] = [];
+    const changed = (key: string) => previous[key] !== next[key];
+    if (changed("welcomeEnabled")) lines.push(`Bienvenida: ${next.welcomeEnabled ? "activada" : "desactivada"}`);
+    if (changed("welcomeMessage")) lines.push(`Mensaje de bienvenida: ${next.welcomeMessage}`);
+    if (changed("goodbyeEnabled")) lines.push(`Despedida: ${next.goodbyeEnabled ? "activada" : "desactivada"}`);
+    if (changed("goodbyeMessage")) lines.push(`Mensaje de despedida: ${next.goodbyeMessage}`);
+    if (changed("antiSpamEnabled") || changed("antiSpamLimit") || changed("antiSpamWindowSeconds")) {
+      lines.push(
+        `Anti-spam: ${next.antiSpamEnabled ? "activado" : "desactivado"}, ` +
+        `${next.antiSpamLimit} mensajes en ${next.antiSpamWindowSeconds} segundos`,
+      );
+    }
+    if (changed("antiSpamAction")) {
+      lines.push(`Acción anti-spam: ${next.antiSpamAction === "delete" ? "eliminar mensajes" : "avisar"}`);
+    }
+    return lines;
   };
   const loadAdminData = async (filters: { from: string; to: string; groupId: string; command: string }, csrfToken: string) => {
     const [registry, groupSettings, metrics, errors, suggestions, audit] = await Promise.all([
@@ -247,6 +364,130 @@ function createApp(commandsMap: Map<string, { name: string, alias: string[], des
   app.get("/", (request: express.Request, response: express.Response) => {
     response.json({ info: "En linea" });
   });
+
+  app.get(["/group-admin", "/group-admin/"], async (request: express.Request, response: express.Response) => {
+    const indexPath = path.join(__dirname, "dist", "admin", "browser", "index.html");
+    try {
+      const html = await fsPromises.readFile(indexPath, "utf8");
+      response.set("Cache-Control", "no-store");
+      response.type("html").send(
+        html
+          .replace('<base href="/admin/">', '<base href="/group-admin/">')
+          .replace("<app-root></app-root>", "<app-group-admin></app-group-admin>"),
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return response.status(503).send("La aplicación Angular no está compilada. Ejecuta npm run build:admin.");
+      }
+      response.status(500).send(String(error));
+    }
+  });
+
+  app.get("/api/group-admin/csrf", (request: express.Request, response: express.Response) => {
+    response.json({ csrfToken: setGroupAdminCsrfCookie(request, response) });
+  });
+
+  app.post("/api/group-admin/request-code", groupAdminCsrfProtection, async (request: express.Request, response: express.Response) => {
+    try {
+      const result = await groupAdminAuth.requestCode(request.body?.phone, request.ip);
+      response.status(202).json(result);
+    } catch (error) {
+      const status = (error as { status?: number }).status || 503;
+      if (status >= 500) console.error("No se pudo solicitar código del portal de grupos:", error);
+      response.status(status).json({
+        error: status >= 500 ? "No se pudo enviar el código por WhatsApp. Inténtalo más tarde." : String(error),
+      });
+    }
+  });
+
+  app.post("/api/group-admin/verify-code", groupAdminCsrfProtection, async (request: express.Request, response: express.Response) => {
+    try {
+      const result = await groupAdminAuth.verifyCode(request.body?.phone, request.body?.code);
+      setGroupAdminSessionCookie(request, response, result.token);
+      const csrfToken = setGroupAdminCsrfCookie(request, response);
+      response.json({ phone: result.phone, groups: result.groups, csrfToken });
+    } catch (error) {
+      const status = (error as { status?: number }).status || 503;
+      if (status >= 500) console.error("No se pudo verificar el código del portal de grupos:", error);
+      response.status(status).json({
+        error: status >= 500 ? "No se pudo verificar el acceso con WhatsApp. Inténtalo más tarde." : String(error),
+      });
+    }
+  });
+
+  app.get("/api/group-admin/bootstrap", async (request: express.Request, response: express.Response) => {
+    try {
+      const session = await groupAdminAuth.authenticate(getCookie(request, "cyopn_group_admin_session"));
+      if (!session) {
+        return response.json({
+          authenticated: false,
+          csrfToken: setGroupAdminCsrfCookie(request, response),
+        });
+      }
+      const groups = await Promise.all(session.groups.map(async (group) => ({
+        ...group,
+        settings: await readGroupFeatureSettings(group.id),
+      })));
+      response.json({
+        authenticated: true,
+        phone: session.phone,
+        groups,
+        csrfToken: setGroupAdminCsrfCookie(request, response),
+      });
+    } catch (error) {
+      console.error("No se pudo cargar el portal de administradores de grupos:", error);
+      response.status(500).json({ error: String(error) });
+    }
+  });
+
+  app.put("/api/group-admin/groups/:groupId/settings", groupAdminSession, groupAdminCsrfProtection, async (request: express.Request, response: express.Response) => {
+    const session = response.locals.groupAdmin as { phone: string; groups: Array<{ id: string }> };
+    const groupId = normalizeId(request.params.groupId);
+    if (!session.groups.some((group) => group.id === groupId)) {
+      return response.status(403).json({ error: "No eres administrador de ese grupo." });
+    }
+    const settings = validateGroupFeatureSettings(request.body?.settings);
+    if (!settings) return response.status(400).json({ error: "La configuración de bienvenida o anti-spam no es válida." });
+    try {
+      const previousSettings = await readGroupFeatureSettings(groupId);
+      for (const [key, value] of Object.entries(settings)) {
+        if (!await setGroupSetting(groupId, key, value)) throw new Error(`No se pudo guardar ${key}.`);
+      }
+      clearGroupFeatureSettings(groupId);
+      await recordAdminAction({
+        actor: `group-admin:${session.phone}`,
+        action: "group-features-updated",
+        target: groupId,
+      });
+      const changes = describeGroupFeatureChanges(previousSettings, settings);
+      if (!changes.length) return response.json({ success: true, settings, notification: "unchanged" });
+      try {
+        await sendGroupAdminSettingsNotification(
+          `${groupId}@g.us`,
+          `La configuración del grupo fue modificada desde el portal por el administrador +${session.phone}:\n` +
+          changes.map((change) => `- ${change}`).join("\n"),
+        );
+        response.json({ success: true, settings, notification: "sent" });
+      } catch (error) {
+        console.error(`No se pudo notificar el cambio de configuración del grupo ${groupId}:`, error);
+        response.json({ success: true, settings, notification: "failed" });
+      }
+    } catch (error) {
+      response.status(500).json({ error: String(error) });
+    }
+  });
+
+  app.post("/api/group-admin/logout", groupAdminCsrfProtection, (request: express.Request, response: express.Response) => {
+    groupAdminAuth.revokeSession(getCookie(request, "cyopn_group_admin_session"));
+    const secureCookie = request.secure ? "; Secure" : "";
+    response.append(
+      "Set-Cookie",
+      `cyopn_group_admin_session=; Path=/api/group-admin; Max-Age=0; SameSite=Strict; HttpOnly${secureCookie}`,
+    );
+    response.json({ success: true });
+  });
+
+  app.use("/group-admin", express.static(path.join(__dirname, "dist", "admin", "browser"), { maxAge: "1h", index: false }));
 
   app.get("/access", adminAuth, async (request: express.Request, response: express.Response) => {
     try {

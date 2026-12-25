@@ -193,3 +193,44 @@ footer { margin-top: 29px; color: var(--muted); font-size: 9px; text-align: cent
 @media (max-width: 420px) {
   .connection { gap: 6px; font-size: 10px; }.top-actions { gap: 9px; }.breadcrumbs { font-size: 10px; }.stats-grid { grid-template-columns: 1fr 1fr; }.stat-card { flex-direction: column; }.stat-card small { font-size: 8px; }.card-heading { align-items: flex-start; }.card-heading .button { padding: 0 8px; font-size: 9px; }.group-item summary { gap: 7px; padding: 9px; }.group-item summary .badge { padding: 4px 6px; }.group-avatar { width: 26px; flex-basis: 26px; }.group-content { padding-right: 8px; padding-left: 8px; }.group-actions { align-items: flex-start; flex-direction: column; }
 }
+
+.portal-shell { min-height: 100vh; }
+.portal-header { display: flex; align-items: center; justify-content: space-between; min-height: 76px; padding: 0 max(22px, calc((100vw - 1060px) / 2)); border-bottom: 1px solid var(--line); background: var(--sidebar); }
+.portal-content { width: min(100% - 32px, 1060px); margin: 0 auto; padding: 48px 0 60px; }
+.portal-login { width: min(100%, 440px); margin: 8vh auto 0; }
+.portal-login h1 { margin: 9px 0; }
+.portal-form { display: grid; gap: 10px; margin-top: 24px; }
+.portal-form>label, .portal-settings label { color: var(--muted); font-size: 11px; }
+.portal-form .input { min-height: 42px; font-size: 13px; }
+.portal-form .button { min-height: 42px; margin-top: 5px; }
+.portal-form .text-button { justify-self: center; }
+.code-input { max-width: 170px; letter-spacing: 5px; text-align: center; }
+.portal-note { margin: 18px 0 0; color: var(--muted); font-size: 10px; line-height: 1.6; }
+.portal-heading { display: flex; align-items: end; justify-content: space-between; gap: 14px; margin-bottom: 19px; }
+.portal-heading h1 { margin: 4px 0 7px; }
+.portal-group { margin: 12px 0; padding: 0; overflow: hidden; }
+.portal-group>summary { display: flex; align-items: center; gap: 13px; min-height: 74px; padding: 14px 18px; cursor: pointer; list-style: none; }
+.portal-group>summary::-webkit-details-marker { display: none; }
+.portal-group>summary .chevron { margin-left: auto; }
+.portal-settings { display: grid; gap: 16px; padding: 0 18px 18px; }
+.feature-settings { padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-raised); }
+.feature-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.feature-heading h2 { margin: 0 0 4px; }
+.feature-heading .muted { font-size: 10px; }
+.toggle-label { display: flex; align-items: center; gap: 8px; color: var(--text) !important; white-space: nowrap; }
+.toggle-label input { accent-color: var(--accent); }
+.portal-settings label span { display: block; margin-top: 4px; font-size: 9px; }
+.portal-textarea { display: block; width: 100%; min-height: 75px; margin-top: 8px; font-size: 12px; resize: vertical; }
+.spam-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.spam-options label { display: grid; gap: 7px; }
+.spam-options .input { width: 100%; min-height: 38px; font-size: 12px; }
+.portal-save { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+@media (max-width: 620px) {
+  .portal-header { min-height: 64px; padding: 0 16px; }
+  .portal-content { padding-top: 28px; }
+  .portal-login { margin-top: 4vh; }
+  .portal-heading { align-items: flex-start; flex-direction: column; }
+  .spam-options { grid-template-columns: 1fr; }
+  .portal-save { align-items: stretch; flex-direction: column; }
+}
