@@ -67,6 +67,6 @@ module.exports.run = async (sock, msg, args) => {
 module.exports.config = {
     name: `pinterest`,
     alias: [`pin`],
-    type: `ign`,
+    type: `misc`,
     description: `Envía contenido de Pinterest.`,
 };

@@ -6,6 +6,7 @@ import * as fsPromises from "fs/promises";
 import path from "path";
 
 const { getAllGroupSettings, getGroupSettings, setGroupSetting } = require("./lib/db.js");
+const { updateSubbotSession } = require("./lib/sqlite_db.js");
 const { getMetrics, getRecentErrors, getSuggestions } = require("./lib/admin_data.js");
 const { getRecentAdminActions, recordAdminAction } = require("./lib/admin_audit.js");
 const { getOperationalStatus } = require("./lib/admin_status.js");
@@ -24,6 +25,7 @@ const {
   updateList,
 } = require("./lib/access.js");
 const groupAdminAuth = require("./lib/group_admin_auth.js");
+const subbotAdminAuth = require("./lib/subbot_admin_auth.js");
 const { clearGroupFeatureSettings } = require("./lib/group_features.js");
 const { withYoutubeCookieFallback } = require("./lib/youtube.js");
 
@@ -52,7 +54,10 @@ const parseMetricFilters = (query: express.Request["query"]) => {
   return { filters: { from, to, groupId, command } };
 };
 
-function createApp(commandsMap: Map<string, { name: string, alias: string[], description: string }>) {
+function createApp(
+  commandsMap: Map<string, { name: string, alias: string[], description: string }>,
+  subbotManager: any,
+) {
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", true);
@@ -175,6 +180,82 @@ function createApp(commandsMap: Map<string, { name: string, alias: string[], des
       response.status(503).json({ error: "No se pudieron verificar los permisos con WhatsApp. Inténtalo más tarde." });
     }
   };
+  const setSubbotAdminCsrfCookie = (request: express.Request, response: express.Response) => {
+    const csrfToken = randomBytes(32).toString("hex");
+    const secureCookie = request.secure ? "; Secure" : "";
+    response.append(
+      "Set-Cookie",
+      `cyopn_subbot_admin_csrf=${csrfToken}; Path=/api/subbot-admin; SameSite=Strict; HttpOnly${secureCookie}`,
+    );
+    response.set("Cache-Control", "no-store");
+    return csrfToken;
+  };
+  const setSubbotAdminSessionCookie = (
+    request: express.Request,
+    response: express.Response,
+    token: string,
+  ) => {
+    const secureCookie = request.secure ? "; Secure" : "";
+    response.append(
+      "Set-Cookie",
+      `cyopn_subbot_admin_session=${token}; Path=/api/subbot-admin; Max-Age=2147483647; SameSite=Strict; HttpOnly${secureCookie}`,
+    );
+  };
+  const subbotAdminCsrfProtection = (
+    request: express.Request,
+    response: express.Response,
+    next: express.NextFunction,
+  ) => {
+    const cookieToken = getCookie(request, "cyopn_subbot_admin_csrf");
+    const bodyToken = typeof request.body?.csrfToken === "string" ? request.body.csrfToken : "";
+    if (!/^[a-f0-9]{64}$/.test(cookieToken) || !/^[a-f0-9]{64}$/.test(bodyToken)
+      || !timingSafeEqual(Buffer.from(cookieToken), Buffer.from(bodyToken))) {
+      return response.status(403).json({ error: "Token CSRF inválido." });
+    }
+    const origin = request.get("origin");
+    if (origin) {
+      try {
+        if (new URL(origin).host !== request.get("host")) {
+          return response.status(403).json({ error: "Origen de solicitud inválido." });
+        }
+      } catch (_error) {
+        return response.status(403).json({ error: "Origen de solicitud inválido." });
+      }
+    }
+    next();
+  };
+  const subbotAdminSession = async (
+    request: express.Request,
+    response: express.Response,
+    next: express.NextFunction,
+  ) => {
+    try {
+      const session = await subbotAdminAuth.authenticate(getCookie(request, "cyopn_subbot_admin_session"));
+      if (!session) return response.status(401).json({ error: "La sesión no es válida. Vuelve a verificar tu número." });
+      response.locals.subbotAdmin = session;
+      setSubbotAdminSessionCookie(request, response, getCookie(request, "cyopn_subbot_admin_session"));
+      next();
+    } catch (error) {
+      console.error("No se pudo verificar la sesión del portal de subbots:", error);
+      response.status(503).json({ error: "No se pudo verificar la sesión. Inténtalo más tarde." });
+    }
+  };
+  const sanitizeSubbotSession = (session: Record<string, any>) => ({
+    id: session.id,
+    ownerPhone: session.ownerPhone,
+    enabled: session.enabled,
+    authorized: session.authorized,
+    status: session.status,
+    prefix: session.prefix,
+    createdAt: session.createdAt,
+    connectedAt: session.connectedAt,
+    lastError: session.lastError,
+    commands: session.commands,
+  });
+  const getOwnedSubbot = async (phone: string, sessionId: string) => {
+    const sessions = await subbotManager.getOwnerSessions(phone);
+    return sessions.find((session: Record<string, any>) => session.id === sessionId);
+  };
   const setGroupAdminSessionCookie = (request: express.Request, response: express.Response, token: string) => {
     const secureCookie = request.secure ? "; Secure" : "";
     response.append(
@@ -240,13 +321,15 @@ function createApp(commandsMap: Map<string, { name: string, alias: string[], des
     return lines;
   };
   const loadAdminData = async (filters: { from: string; to: string; groupId: string; command: string }, csrfToken: string) => {
-    const [registry, groupSettings, metrics, errors, suggestions, audit] = await Promise.all([
+    const [registry, groupSettings, metrics, errors, suggestions, audit, subbotSessions, subbotConfig] = await Promise.all([
       getAccessRegistry(),
       getAllGroupSettings(),
       getMetrics(filters),
       getRecentErrors(),
       getSuggestions(),
       getRecentAdminActions(),
+      subbotManager.getSessions(),
+      subbotManager.getConfig(),
     ]);
     registry.groupSettings = groupSettings;
     registry.groups = Object.fromEntries(Object.entries(registry.groups).map(([id, group]) => [
@@ -261,6 +344,8 @@ function createApp(commandsMap: Map<string, { name: string, alias: string[], des
       errors,
       suggestions,
       audit,
+      subbotSessions: subbotSessions.map(sanitizeSubbotSession),
+      subbotConfig,
       operationalStatus: getOperationalStatus(),
       commands: Array.from(commandsMap.values()).sort((a, b) => a.name.localeCompare(b.name)),
     };
@@ -361,9 +446,201 @@ function createApp(commandsMap: Map<string, { name: string, alias: string[], des
       target: body.command,
     });
   };
-  app.get("/", (request: express.Request, response: express.Response) => {
+  app.get(["/", "/portal", "/portal/"], async (request: express.Request, response: express.Response) => {
+    const indexPath = path.join(__dirname, "dist", "admin", "browser", "index.html");
+    try {
+      const html = await fsPromises.readFile(indexPath, "utf8");
+      response.set("Cache-Control", "no-store");
+      response.type("html").send(
+        html
+          .replace('<base href="/admin/">', '<base href="/">')
+          .replace("<title>CyopnBot | Administración</title>", "<title>CyopnBot | Portal</title>")
+          .replace("<app-root></app-root>", "<app-portal-home></app-portal-home>"),
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return response.status(503).send("La aplicación Angular no está compilada. Ejecuta npm run build:admin.");
+      }
+      response.status(500).send(String(error));
+    }
+  });
+  app.get("/health", (request: express.Request, response: express.Response) => {
     response.json({ info: "En linea" });
   });
+
+  app.get(["/subbot-admin", "/subbot-admin/"], async (request: express.Request, response: express.Response) => {
+    const indexPath = path.join(__dirname, "dist", "admin", "browser", "index.html");
+    try {
+      const html = await fsPromises.readFile(indexPath, "utf8");
+      response.set("Cache-Control", "no-store");
+      response.type("html").send(
+        html
+          .replace('<base href="/admin/">', '<base href="/subbot-admin/">')
+          .replace("<app-root></app-root>", "<app-subbot-admin></app-subbot-admin>"),
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return response.status(503).send("La aplicación Angular no está compilada. Ejecuta npm run build:admin.");
+      }
+      response.status(500).send(String(error));
+    }
+  });
+  app.get("/api/subbot-admin/csrf", (request: express.Request, response: express.Response) => {
+    response.json({ csrfToken: setSubbotAdminCsrfCookie(request, response) });
+  });
+  app.post("/api/subbot-admin/request-code", subbotAdminCsrfProtection, async (request: express.Request, response: express.Response) => {
+    try {
+      response.status(202).json(await subbotAdminAuth.requestCode(request.body?.phone, request.ip));
+    } catch (error) {
+      const status = (error as { status?: number }).status || 503;
+      if (status >= 500) console.error("No se pudo solicitar código del portal de subbots:", error);
+      response.status(status).json({
+        error: status >= 500 ? "No se pudo enviar el código por WhatsApp. Inténtalo más tarde." : String(error),
+      });
+    }
+  });
+  app.post("/api/subbot-admin/verify-code", subbotAdminCsrfProtection, async (request: express.Request, response: express.Response) => {
+    try {
+      const result = await subbotAdminAuth.verifyCode(request.body?.phone, request.body?.code);
+      setSubbotAdminSessionCookie(request, response, result.token);
+      response.json({ phone: result.phone, csrfToken: setSubbotAdminCsrfCookie(request, response) });
+    } catch (error) {
+      const status = (error as { status?: number }).status || 503;
+      if (status >= 500) console.error("No se pudo verificar el código del portal de subbots:", error);
+      response.status(status).json({
+        error: status >= 500 ? "No se pudo verificar el acceso con WhatsApp." : String(error),
+      });
+    }
+  });
+  app.get("/api/subbot-admin/bootstrap", async (request: express.Request, response: express.Response) => {
+    try {
+      const token = getCookie(request, "cyopn_subbot_admin_session");
+      const session = await subbotAdminAuth.authenticate(token);
+      if (!session) {
+        return response.json({ authenticated: false, csrfToken: setSubbotAdminCsrfCookie(request, response) });
+      }
+      setSubbotAdminSessionCookie(request, response, token);
+      const [sessions, config] = await Promise.all([
+        subbotManager.getOwnerSessions(session.phone),
+        subbotManager.getConfig(),
+      ]);
+      response.json({
+        authenticated: true,
+        phone: session.phone,
+        sessions: sessions.map(sanitizeSubbotSession),
+        canCreate: config.enabled,
+        commands: Array.from(commandsMap.values())
+          .filter((command) => subbotManager.isCommandSupported(command.name))
+          .sort((a, b) => a.name.localeCompare(b.name)),
+        csrfToken: setSubbotAdminCsrfCookie(request, response),
+      });
+    } catch (error) {
+      console.error("No se pudo cargar el portal de subbots:", error);
+      response.status(500).json({ error: String(error) });
+    }
+  });
+  app.post("/api/subbot-admin/sessions", subbotAdminSession, subbotAdminCsrfProtection, async (request: express.Request, response: express.Response) => {
+    const session = response.locals.subbotAdmin as { phone: string };
+    const method = request.body?.method || "code";
+    if (!["code", "qr"].includes(method)) {
+      return response.status(400).json({ error: "El método de vinculación debe ser code o qr." });
+    }
+    try {
+      const result = await subbotManager.requestPairing(session.phone, `${session.phone}@s.whatsapp.net`, method);
+      response.json({
+        session: sanitizeSubbotSession(result.session),
+        pairingCode: result.pairingCode,
+        qrCode: result.qrCode,
+      });
+    } catch (error) {
+      response.status(400).json({ error: String(error) });
+    }
+  });
+  app.post("/api/subbot-admin/sessions/:sessionId/:action", subbotAdminSession, subbotAdminCsrfProtection, async (request: express.Request, response: express.Response) => {
+    const adminSession = response.locals.subbotAdmin as { phone: string };
+    const sessionId = String(request.params.sessionId);
+    const method = request.body?.method || "code";
+    if (!["code", "qr"].includes(method)) {
+      return response.status(400).json({ error: "El método de vinculación debe ser code o qr." });
+    }
+    try {
+      const ownedSession = await getOwnedSubbot(adminSession.phone, sessionId);
+      if (!ownedSession) {
+        return response.status(404).json({ error: "No se encontró esa sesión en tu cuenta." });
+      }
+      let updated;
+      let pairingCode = "";
+      let qrCode = "";
+      if (request.params.action === "enable") {
+        const result = await subbotManager.requestPairing(adminSession.phone, `${adminSession.phone}@s.whatsapp.net`, method);
+        updated = result.session;
+        pairingCode = result.pairingCode;
+        qrCode = result.qrCode;
+      }
+      else if (request.params.action === "stop") updated = await subbotManager.setSessionEnabled(sessionId, false);
+      else if (request.params.action === "restart" && ["pending", "logged-out"].includes(ownedSession.status)) {
+        const result = await subbotManager.requestPairing(adminSession.phone, `${adminSession.phone}@s.whatsapp.net`, method);
+        updated = result.session;
+        pairingCode = result.pairingCode;
+        qrCode = result.qrCode;
+      } else if (request.params.action === "restart") updated = await subbotManager.restartSession(sessionId);
+      else if (request.params.action === "remove") {
+        await subbotManager.removeSession(sessionId);
+        return response.json({ success: true });
+      } else return response.status(400).json({ error: "Acción de sesión inválida." });
+      response.json({ session: sanitizeSubbotSession(updated), pairingCode, qrCode });
+    } catch (error) {
+      response.status(400).json({ error: String(error) });
+    }
+  });
+  app.put("/api/subbot-admin/sessions/:sessionId/settings", subbotAdminSession, subbotAdminCsrfProtection, async (request: express.Request, response: express.Response) => {
+    const adminSession = response.locals.subbotAdmin as { phone: string };
+    const sessionId = String(request.params.sessionId);
+    const prefix = request.body?.prefix;
+    if (!await getOwnedSubbot(adminSession.phone, sessionId)) {
+      return response.status(404).json({ error: "No se encontró esa sesión en tu cuenta." });
+    }
+    if (typeof prefix !== "string" || !prefix.trim() || prefix.trim().length > 8 || /\s/.test(prefix)) {
+      return response.status(400).json({ error: "El prefijo debe tener entre 1 y 8 caracteres, sin espacios." });
+    }
+    try {
+      const updated = await updateSubbotSession(sessionId, { prefix: prefix.trim() });
+      response.json({ session: sanitizeSubbotSession(updated) });
+    } catch (error) {
+      response.status(500).json({ error: String(error) });
+    }
+  });
+  app.post("/api/subbot-admin/sessions/:sessionId/commands/:commandName", subbotAdminSession, subbotAdminCsrfProtection, async (request: express.Request, response: express.Response) => {
+    const adminSession = response.locals.subbotAdmin as { phone: string };
+    const sessionId = String(request.params.sessionId);
+    const enabled = request.body?.enabled;
+    const commandName = String(request.params.commandName);
+    if (typeof enabled !== "boolean" || !subbotManager.isCommandSupported(commandName)
+      || !Array.from(commandsMap.values()).some((command) => command.name === commandName)) {
+      return response.status(400).json({ error: "Comando o estado inválido." });
+    }
+    if (!await getOwnedSubbot(adminSession.phone, sessionId)) {
+      return response.status(404).json({ error: "No se encontró esa sesión en tu cuenta." });
+    }
+    try {
+      await subbotManager.setCommandEnabled(sessionId, commandName, enabled);
+      response.json({ success: true });
+    } catch (error) {
+      response.status(500).json({ error: String(error) });
+    }
+  });
+  app.post("/api/subbot-admin/logout", subbotAdminCsrfProtection, async (request: express.Request, response: express.Response) => {
+    try {
+      await subbotAdminAuth.revokeSession(getCookie(request, "cyopn_subbot_admin_session"));
+      const secureCookie = request.secure ? "; Secure" : "";
+      response.append("Set-Cookie", `cyopn_subbot_admin_session=; Path=/api/subbot-admin; Max-Age=0; SameSite=Strict; HttpOnly${secureCookie}`);
+      response.json({ success: true });
+    } catch (error) {
+      console.error("No se pudo cerrar la sesión del portal de subbots:", error);
+      response.status(500).json({ error: "No se pudo cerrar la sesión." });
+    }
+  });
+  app.use("/subbot-admin", express.static(path.join(__dirname, "dist", "admin", "browser"), { maxAge: "1h", index: false }));
 
   app.get(["/group-admin", "/group-admin/"], async (request: express.Request, response: express.Response) => {
     const indexPath = path.join(__dirname, "dist", "admin", "browser", "index.html");
@@ -503,6 +780,98 @@ function createApp(commandsMap: Map<string, { name: string, alias: string[], des
       if ("error" in parsed) return response.status(400).json({ error: parsed.error });
       const csrfToken = setCsrfCookie(request, response);
       response.json(await loadAdminData(parsed.filters, csrfToken));
+    } catch (error) {
+      response.status(500).json({ error: String(error) });
+    }
+  });
+
+  app.put("/api/admin/subbots/config", adminAuth, csrfProtection, async (request: express.Request, response: express.Response) => {
+    const enabled = request.body?.enabled;
+    const maxSessions = Number(request.body?.maxSessions);
+    if (typeof enabled !== "boolean" || !Number.isInteger(maxSessions) || maxSessions < 1 || maxSessions > 10) {
+      return response.status(400).json({ error: "La configuración global de subbots es inválida." });
+    }
+    try {
+      const config = await subbotManager.setConfig({ enabled, maxSessions });
+      await recordAdminAction({
+        actor: response.locals.adminUser,
+        action: enabled ? "subbots-enabled" : "subbots-disabled",
+        target: `máximo ${maxSessions}`,
+      });
+      response.json({ success: true, config });
+    } catch (error) {
+      response.status(500).json({ error: String(error) });
+    }
+  });
+
+  app.post("/api/admin/subbots/:sessionId/:action", adminAuth, csrfProtection, async (request: express.Request, response: express.Response) => {
+    const sessionId = String(request.params.sessionId);
+    const action = String(request.params.action);
+    try {
+      const targetSession = (await subbotManager.getSessions())
+        .find((session: Record<string, any>) => session.id === sessionId);
+      if (!targetSession) {
+        return response.status(404).json({ error: "No se encontró la sesión de subbot." });
+      }
+      let updated;
+      let pairingCode = "";
+      if (action === "authorize") {
+        updated = await subbotManager.setSessionAuthorization(sessionId, true);
+      } else if (action === "revoke") {
+        updated = await subbotManager.setSessionAuthorization(sessionId, false);
+      } else if (action === "enable") {
+        const result = await subbotManager.requestPairing(
+          targetSession.ownerPhone,
+          targetSession.ownerJid,
+        );
+        updated = result.session;
+        pairingCode = result.pairingCode;
+      } else if (action === "restart" && ["pending", "logged-out"].includes(targetSession.status)) {
+        const result = await subbotManager.requestPairing(targetSession.ownerPhone, targetSession.ownerJid);
+        updated = result.session;
+        pairingCode = result.pairingCode;
+      }
+      else if (action === "stop") updated = await subbotManager.setSessionEnabled(sessionId, false);
+      else if (action === "restart") updated = await subbotManager.restartSession(sessionId);
+      else if (action === "remove") {
+        await subbotManager.removeSession(sessionId);
+        updated = null;
+      } else return response.status(400).json({ error: "Acción de subbot inválida." });
+      await recordAdminAction({
+        actor: response.locals.adminUser,
+        action: action === "authorize"
+          ? "subbot-authorized"
+          : action === "revoke"
+            ? "subbot-authorization-revoked"
+            : `subbot-${action}`,
+        target: sessionId,
+      });
+      response.json({ success: true, session: updated ? sanitizeSubbotSession(updated) : null, pairingCode });
+    } catch (error) {
+      response.status(500).json({ error: String(error) });
+    }
+  });
+
+  app.post("/api/admin/subbots/:sessionId/commands/:commandName", adminAuth, csrfProtection, async (request: express.Request, response: express.Response) => {
+    const sessionId = String(request.params.sessionId);
+    const commandName = String(request.params.commandName);
+    const enabled = request.body?.enabled;
+    if (typeof enabled !== "boolean" || !subbotManager.isCommandSupported(commandName)
+      || !Array.from(commandsMap.values()).some((command) => command.name === commandName)) {
+      return response.status(400).json({ error: "Comando o estado inválido." });
+    }
+    try {
+      if (!await subbotManager.getSessions().then((sessions: Array<Record<string, any>>) =>
+        sessions.some((session) => session.id === sessionId))) {
+        return response.status(404).json({ error: "No se encontró la sesión de subbot." });
+      }
+      await subbotManager.setCommandEnabled(sessionId, commandName, enabled);
+      await recordAdminAction({
+        actor: response.locals.adminUser,
+        action: enabled ? "subbot-command-enabled" : "subbot-command-disabled",
+        target: `${sessionId}: ${commandName}`,
+      });
+      response.json({ success: true });
     } catch (error) {
       response.status(500).json({ error: String(error) });
     }
@@ -930,6 +1299,8 @@ function createApp(commandsMap: Map<string, { name: string, alias: string[], des
       }
     }
   });
+
+  app.use(express.static(path.join(__dirname, "dist", "admin", "browser"), { maxAge: "1h", index: false }));
 
   return app;
 }

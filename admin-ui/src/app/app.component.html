@@ -9,6 +9,7 @@
       <button [class.active]="section === 'overview'" (click)="section = 'overview'"><span>◫</span> Resumen</button>
       <button [class.active]="section === 'access'" (click)="section = 'access'"><span>♙</span> Acceso <i *ngIf="pendingUsers">{{ pendingUsers }}</i></button>
       <button [class.active]="section === 'commands'" (click)="section = 'commands'"><span>⌘</span> Comandos</button>
+      <button [class.active]="section === 'subbots'" (click)="section = 'subbots'"><span>◉</span> Subbots <i *ngIf="data?.subbotSessions?.length">{{ data?.subbotSessions?.length }}</i></button>
       <button [class.active]="section === 'activity'" (click)="section = 'activity'"><span>⌁</span> Actividad</button>
       <button [class.active]="section === 'system'" (click)="section = 'system'"><span>⚙</span> Sistema</button>
     </nav>
@@ -20,16 +21,17 @@
 
   <main class="main">
     <header class="topbar">
-      <div class="breadcrumbs">CyopnBot <span>/</span> <strong>{{ section === 'overview' ? 'Resumen' : section === 'access' ? 'Acceso' : section === 'commands' ? 'Comandos' : section === 'activity' ? 'Actividad' : 'Sistema' }}</strong></div>
+      <div class="breadcrumbs">CyopnBot <span>/</span> <strong>{{ section === 'overview' ? 'Resumen' : section === 'access' ? 'Acceso' : section === 'commands' ? 'Comandos' : section === 'subbots' ? 'Subbots' : section === 'activity' ? 'Actividad' : 'Sistema' }}</strong></div>
       <div class="top-actions">
         <span class="connection"><span class="pulse" [class.offline]="connectionLabel !== 'Conectado'"></span>{{ connectionLabel }}</span>
+        <a class="button secondary" href="/">Portal</a>
         <button class="icon-button" aria-label="Actualizar" title="Actualizar datos" (click)="refresh()"><span>↻</span></button>
       </div>
     </header>
 
     <section class="content">
       <div class="page-heading">
-        <div><p class="eyebrow">PANEL DE ADMINISTRACIÓN</p><h1>{{ section === 'overview' ? 'Resumen general' : section === 'access' ? 'Acceso y usuarios' : section === 'commands' ? 'Comandos' : section === 'activity' ? 'Actividad' : 'Sistema' }}</h1><p class="subheading">Administra tu bot y consulta su actividad en tiempo real.</p></div>
+        <div><p class="eyebrow">PANEL DE ADMINISTRACIÓN</p><h1>{{ section === 'overview' ? 'Resumen general' : section === 'access' ? 'Acceso y usuarios' : section === 'commands' ? 'Comandos' : section === 'subbots' ? 'Subbots' : section === 'activity' ? 'Actividad' : 'Sistema' }}</h1><p class="subheading">Administra tu bot y consulta su actividad en tiempo real.</p></div>
         <button class="button secondary refresh-button" (click)="refresh()" [disabled]="loading">↻ <span>Actualizar</span></button>
       </div>
 
@@ -100,6 +102,29 @@
             <section class="card">
               <div class="card-heading"><div><p class="eyebrow">CONTROL DEL BOT</p><h2>Comandos disponibles</h2><p class="muted">Desactiva temporalmente un comando sin detener el bot.</p></div><span class="count-label">{{ data.commands.length }} comandos</span></div>
               <div class="command-list"><article *ngFor="let command of data.commands" class="command-row"><span class="command-icon">⌘</span><div class="person-detail"><strong>{{ command.name }}</strong><small>{{ command.description || 'Sin descripción.' }}</small><small>Alias: {{ command.alias?.join(', ') || 'ninguno' }} · {{ commandUsage[command.name] || 0 }} usos</small></div><span class="badge" [class.allowed]="isCommandEnabled(command.name)" [class.blocked]="!isCommandEnabled(command.name)">{{ isCommandEnabled(command.name) ? 'Activo' : 'Desactivado' }}</span><button class="switch" role="switch" [attr.aria-checked]="isCommandEnabled(command.name)" [class.on]="isCommandEnabled(command.name)" [disabled]="busy" (click)="setCommand(command.name, !isCommandEnabled(command.name))"><span></span></button></article></div>
+            </section>
+          </div>
+
+          <div *ngSwitchCase="'subbots'" class="stack">
+            <section class="card access-mode">
+              <div><p class="eyebrow">REGISTRO DE SUBBOTS</p><h2>Control de capacidad</h2><p class="muted">Las sesiones comparten el proceso y los recursos de esta máquina. Límite inicial recomendado para este servidor pequeño.</p></div>
+              <div class="mode-control"><label class="toggle-label"><input type="checkbox" [(ngModel)]="data.subbotConfig.enabled"> Permitir nuevas sesiones</label><label>Máximo<input class="input" type="number" min="1" max="10" [(ngModel)]="data.subbotConfig.maxSessions"></label><button class="button secondary" [disabled]="busy" (click)="saveSubbotConfig()">Guardar</button></div>
+            </section>
+            <section class="card">
+              <div class="card-heading"><div><p class="eyebrow">SESIONES</p><h2>Sesiones vinculadas</h2></div><span class="count-label">{{ data.subbotSessions.length }} / {{ data.subbotConfig.maxSessions }}</span></div>
+              <article *ngFor="let session of data.subbotSessions" class="subbot-admin-row">
+                <div class="card-heading"><div><strong>{{ session.ownerPhone }}</strong><p class="muted">ID {{ session.id }} · Prefijo {{ session.prefix }}</p><p><span class="badge" [class.allowed]="session.authorized" [class.blocked]="!session.authorized">{{ session.authorized ? 'Autorizado para usar' : 'Pendiente de autorización' }}</span></p></div><span class="status-pill" [class.status-down]="session.status !== 'open'">{{ subbotStatus(session.status) }}</span></div>
+                <p *ngIf="session.lastError" class="inline-warning">{{ session.lastError }}</p>
+                <div class="group-actions">
+                  <button *ngIf="!session.authorized" class="button small" [disabled]="busy" (click)="manageSubbot(session, 'authorize')">Autorizar uso</button>
+                  <button *ngIf="session.authorized" class="button small secondary" [disabled]="busy" (click)="manageSubbot(session, 'revoke')">Revocar autorización</button>
+                  <button *ngIf="session.status !== 'open'" class="button small" [disabled]="busy" (click)="manageSubbot(session, 'enable')">Iniciar</button>
+                  <button *ngIf="session.status === 'open' || session.status === 'connecting'" class="button small secondary" [disabled]="busy" (click)="manageSubbot(session, 'stop')">Detener</button>
+                  <button class="button small secondary" [disabled]="busy" (click)="manageSubbot(session, 'restart')">Reiniciar</button>
+                  <button class="button small danger" [disabled]="busy" (click)="manageSubbot(session, 'remove')">Desvincular y borrar</button>
+                </div>
+              </article>
+              <p *ngIf="!data.subbotSessions.length" class="empty-block">Todavía no hay subbots vinculados.</p>
             </section>
           </div>
 

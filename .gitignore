@@ -11,6 +11,7 @@ db/
 **test.*
 output.json
 auth_info
+auth_subbots/
 .env
 secrets.json
 info.txt
@@ -21,3 +22,4 @@ env
 media_storage/**.**
 media_storage/vo/**.**
 youtube_cookies.txt
+/test

@@ -23,6 +23,18 @@ export interface AdminData {
   suggestions: Array<Record<string, any>>;
   audit: Array<Record<string, any>>;
   operationalStatus: Record<string, any>;
+  subbotSessions: Array<{
+    id: string;
+    ownerPhone: string;
+    enabled: boolean;
+    authorized: boolean;
+    status: string;
+    prefix: string;
+    connectedAt?: string;
+    lastError?: string | null;
+    commands: Record<string, boolean>;
+  }>;
+  subbotConfig: { enabled: boolean; maxSessions: number };
 }
 
 @Injectable({ providedIn: "root" })
@@ -59,6 +71,32 @@ export class AdminApiService {
         enabled,
         csrfToken: this.csrfToken,
       }),
+    );
+  }
+
+  async updateSubbotConfig(config: { enabled: boolean; maxSessions: number }): Promise<void> {
+    await lastValueFrom(
+      this.http.put("/api/admin/subbots/config", {
+        ...config,
+        csrfToken: this.csrfToken,
+      }),
+    );
+  }
+
+  async subbotAction(sessionId: string, action: "enable" | "stop" | "restart" | "remove" | "authorize" | "revoke"): Promise<{ pairingCode?: string }> {
+    return lastValueFrom(
+      this.http.post<{ pairingCode?: string }>(`/api/admin/subbots/${encodeURIComponent(sessionId)}/${action}`, {
+        csrfToken: this.csrfToken,
+      }),
+    );
+  }
+
+  async setSubbotCommand(sessionId: string, command: string, enabled: boolean): Promise<void> {
+    await lastValueFrom(
+      this.http.post(
+        `/api/admin/subbots/${encodeURIComponent(sessionId)}/commands/${encodeURIComponent(command)}`,
+        { enabled, csrfToken: this.csrfToken },
+      ),
     );
   }
 

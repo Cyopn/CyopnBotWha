@@ -20,6 +20,7 @@ const { recordGroupEvent, updateConnectionStatus, updateGroupSyncStatus } = requ
 const { getGroupSubject, isAuthorized, isCommandEnabled, isTrackableMessage, registerAccessMessage, setAccessSocket, syncGroupMetadata, syncGroupParticipants } = require("./lib/access.js");
 const { invalidateAdministratorCache } = require("./lib/group_admin_auth.js");
 const { initializeDatabases } = require("./lib/sqlite_db.js");
+const { createSubbotManager, setSubbotManager } = require("./lib/subbot_manager.js");
 const { prefix, owner, channel, bot } = process.env;
 
 const msgRetryCounterCache = new NodeCache<any>()
@@ -27,6 +28,7 @@ const logger = P({ timestamp: () => `,"time":"${new Date().toJSON()}"` }, P.dest
 logger.level = process.env.LOG_LEVEL || 'warn'
 
 let commands: Map<string, { name: string, alias: string[], description: string }> = new Map()
+let subbotManager: ReturnType<typeof createSubbotManager>;
 let activeSocket: ReturnType<typeof makeWASocket> | undefined;
 let isStartingSocket = false;
 let reconnectTimer: NodeJS.Timeout | undefined;
@@ -60,6 +62,111 @@ const loadCommands = async () => {
 		commands.set((f.split(".")[0]), { "name": pull.config.name, "alias": pull.config.alias, "description": pull.config.description || "" })
 	});
 };
+
+const getMessageBody = (message: any): any => {
+	if (!message) return {};
+	return message.viewOnceMessage?.message
+		|| message.viewOnceMessageV2?.message
+		|| message.viewOnceMessageV2Extension?.message
+		|| message.ephemeralMessage?.message
+		|| message.documentWithCaptionMessage?.message
+		|| message;
+};
+
+const getTextFromMessage = (message: any): string => {
+	const body = getMessageBody(message);
+	return String(
+		body.extendedTextMessage?.text
+		|| body.conversation
+		|| body.imageMessage?.caption
+		|| body.videoMessage?.caption
+		|| body.documentMessage?.caption
+		|| "",
+	).trim();
+};
+
+const processSubbotMessage = async (sock: ReturnType<typeof makeWASocket>, msg: any, session: any) => {
+	if (msg.key.fromMe || !isTrackableMessage(msg)) return;
+	const sender = msg.key.participant || msg.key.remoteJid || "desconocido";
+	const messageType = Object.keys(msg.message || {})[0] || "desconocido";
+	const subject = await getGroupSubject(msg.key.remoteJid) || msg.key.remoteJid || "desconocido";
+	console.log(`Mensaje recibido | subbot=${session.id} | chat=${msg.key.remoteJid || "desconocido"} | subject=${subject} | pushName=${msg.pushName || "desconocido"} | remitente=${sender} | tipo=${messageType}`);
+	await recordMessageMetric(msg);
+	await registerAccessMessage(msg, sock);
+	await processGroup(msg);
+
+	const content = getTextFromMessage(msg.message);
+	const commandPrefix = session.prefix || prefix || "!";
+	if (!content.startsWith(commandPrefix) || content.length <= commandPrefix.length) return;
+
+	const commandName = content.slice(commandPrefix.length).trim().split(/\s+/)[0].toLowerCase();
+	const commandArgsText = content.slice(commandPrefix.length + commandName.length).trim();
+	const quoted = getMessageBody(msg.message?.extendedTextMessage?.contextInfo?.quotedMessage);
+	const quotedText = getTextFromMessage(quoted);
+	const quotedMessage = quotedText ? quotedText.split(/\s+/) : undefined;
+	let commandFile: string | undefined;
+	for (const [file, command] of commands) {
+		if (command.name === commandName || command.alias.includes(commandName)) {
+			commandFile = file;
+			break;
+		}
+	}
+	if (!commandFile) return;
+	const command = commands.get(commandFile);
+	if (!subbotManager.isCommandSupported(command.name) || !await isCommandEnabled(command.name)) return;
+	if (!await subbotManager.isCommandEnabled(session.id, command.name)) return;
+	if (!await isAuthorized(msg, sock)) return;
+	await recordCommandMetric(command.name, msg);
+	try {
+		const commandModule = require(`./commands/${commandFile}`);
+		await commandModule.run(sock, msg, [commandArgsText.split(/\s+/), quotedMessage]);
+	} catch (error) {
+		logger.error({ err: error, subbot: session.id, command: command.name }, "No se pudo ejecutar un comando del subbot");
+		await sock.sendMessage(msg.key.remoteJid, { text: "Ocurrió un error inesperado." }, { quoted: msg });
+	}
+};
+
+subbotManager = createSubbotManager({
+	onEvents: async (sock: ReturnType<typeof makeWASocket>, events: any, session: any) => {
+		try {
+			if (events["groups.upsert"]) {
+				recordGroupEvent();
+				for (const metadata of events["groups.upsert"]) await syncGroupMetadata(metadata);
+			}
+			if (events["connection.update"]?.connection === "open") {
+				try {
+					const groups = await sock.groupFetchAllParticipating();
+					for (const metadata of Object.values(groups)) await syncGroupMetadata(metadata);
+				} catch (error) {
+					logger.error({ err: error, subbot: session.id }, "No se pudieron sincronizar los grupos del subbot");
+				}
+			}
+			if (events["groups.update"]) {
+				recordGroupEvent();
+				for (const metadata of events["groups.update"]) await syncGroupMetadata(metadata, false);
+			}
+			if (events["group-participants.update"]) {
+				recordGroupEvent();
+				const { id, participants, action } = events["group-participants.update"];
+				invalidateAdministratorCache();
+				await syncGroupParticipants(id, participants, action);
+			}
+			const upsert = events["messages.upsert"];
+			if (upsert && (upsert.type === "append" || upsert.type === "notify")) {
+				for (const message of upsert.messages) {
+					try {
+						await processSubbotMessage(sock, message, session);
+					} catch (error) {
+						logger.error({ err: error, subbot: session?.id, chat: message.key?.remoteJid }, "No se pudo procesar un mensaje del subbot");
+					}
+				}
+			}
+		} catch (error) {
+			logger.error({ err: error, subbot: session?.id }, "No se pudo procesar un evento del subbot");
+		}
+	},
+});
+setSubbotManager(subbotManager);
 
 const startSock = async () => {
 	if (isStartingSocket || activeSocket) return;
@@ -334,9 +441,10 @@ const startSock = async () => {
 const startServices = async () => {
 	await initializeDatabases();
 	await loadCommands();
-	createApp(commands).listen(process.env.port || 3000, () => {
+	createApp(commands, subbotManager).listen(process.env.port || 3000, () => {
 		console.log(`Servidor Express corriendo en el puerto ${process.env.port || 3000}`);
 	});
+	await subbotManager.initialize();
 	void startSock();
 };
 

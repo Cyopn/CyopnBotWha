@@ -59,6 +59,6 @@ module.exports.run = async (sock, msg, args) => {
 module.exports.config = {
     name: `rank`,
     alias: [`r`],
-    type: `misc`,
+    type: `group`,
     description: `Muestra el top 10 de los miembros con mas niveles y experiencia.`,
 };

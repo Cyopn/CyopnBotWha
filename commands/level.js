@@ -62,6 +62,6 @@ module.exports.run = async (sock, msg, args) => {
 module.exports.config = {
     name: `level`,
     alias: [`l`, `nivel`, `lvl`, `xp`],
-    type: `misc`,
+    type: `group`,
     description: `Muestra tu nivel y experiencia conforme tus mensajes enviados.`,
 };

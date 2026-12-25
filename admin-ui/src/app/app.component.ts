@@ -4,7 +4,7 @@ import { Component, OnDestroy, OnInit, inject } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { AdminApiService, AdminData } from "./admin-api.service";
 
-type Section = "overview" | "access" | "commands" | "activity" | "system";
+type Section = "overview" | "access" | "commands" | "subbots" | "activity" | "system";
 
 @Component({
   selector: "app-root",
@@ -173,6 +173,71 @@ export class AppComponent implements OnInit, OnDestroy {
     } finally {
       this.busy = false;
     }
+  }
+
+  async saveSubbotConfig(): Promise<void> {
+    if (!this.data) return;
+    this.busy = true;
+    this.error = "";
+    try {
+      await this.api.updateSubbotConfig(this.data.subbotConfig);
+      this.notice = "Configuración global de subbots actualizada.";
+      await this.refresh(false);
+    } catch (error) {
+      this.error = this.errorMessage(error);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async manageSubbot(session: AdminData["subbotSessions"][number], action: "enable" | "stop" | "restart" | "remove" | "authorize" | "revoke"): Promise<void> {
+    if (action === "remove" && !window.confirm(`¿Desvincular y eliminar el subbot de ${session.ownerPhone}? Sus credenciales se borrarán.`)) return;
+    this.busy = true;
+    this.error = "";
+    try {
+      const result = await this.api.subbotAction(session.id, action);
+      this.notice = action === "remove"
+        ? "Subbot eliminado."
+        : action === "authorize"
+          ? `Uso autorizado para ${session.ownerPhone}.`
+          : action === "revoke"
+            ? `Autorización revocada para ${session.ownerPhone}.`
+        : result.pairingCode
+          ? `Código de vinculación para ${session.ownerPhone}: ${result.pairingCode}`
+          : "Estado del subbot actualizado.";
+      await this.refresh(false);
+    } catch (error) {
+      this.error = this.errorMessage(error);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async setSubbotCommand(session: AdminData["subbotSessions"][number], command: string, enabled: boolean): Promise<void> {
+    this.busy = true;
+    this.error = "";
+    try {
+      await this.api.setSubbotCommand(session.id, command, enabled);
+      session.commands[command] = enabled;
+      this.notice = `Comando ${command} actualizado para ${session.ownerPhone}.`;
+    } catch (error) {
+      this.error = this.errorMessage(error);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  subbotStatus(status: string): string {
+    return ({
+      open: "Conectado",
+      starting: "Iniciando",
+      connecting: "Conectando",
+      pending: "Vinculación pendiente",
+      stopped: "Detenido",
+      closed: "Desconectado",
+      "logged-out": "Sesión cerrada",
+      error: "Error",
+    } as Record<string, string>)[status] || status;
   }
 
   async restoreBackup(): Promise<void> {

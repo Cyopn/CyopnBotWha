@@ -1,0 +1,97 @@
+<main class="portal-shell">
+  <header class="portal-header">
+    <a class="brand" href="/subbot-admin/" aria-label="CyopnBot administración de subbots">
+      <span class="brand-mark">C</span>
+      <span><strong>CyopnBot</strong><small>ADMINISTRACIÓN DE SUBBOTS</small></span>
+    </a>
+    <div class="portal-header-actions">
+      <a class="button secondary" href="/">Portal principal</a>
+      <button *ngIf="authenticated" class="button secondary" [disabled]="busy" (click)="logout()">Cerrar sesión</button>
+    </div>
+  </header>
+
+  <section class="portal-content">
+    <div *ngIf="error" class="alert error" role="alert">{{ error }}</div>
+    <div *ngIf="notice" class="alert success" role="status">{{ notice }}</div>
+
+    <section *ngIf="loading" class="portal-card portal-login">
+      <span class="spinner"></span>
+      <p class="muted">Verificando la sesión…</p>
+    </section>
+
+    <section *ngIf="!loading && !authenticated" class="portal-card portal-login">
+      <p class="eyebrow">ACCESO DE SUBBOTS</p>
+      <h1>Administra tu subbot</h1>
+      <p class="muted">Verifica tu número por WhatsApp para vincular y administrar tu propia sesión.</p>
+      <form *ngIf="step === 'phone'" class="portal-form" (ngSubmit)="requestCode()">
+        <label for="subbot-phone">Número de WhatsApp con código de país</label>
+        <input id="subbot-phone" class="input" type="tel" name="phone" [(ngModel)]="phone" autocomplete="tel" placeholder="521234567890" required>
+        <button class="button" type="submit" [disabled]="busy || !phone.trim()">{{ busy ? 'Enviando…' : 'Enviar código' }}</button>
+      </form>
+      <form *ngIf="step === 'code'" class="portal-form" (ngSubmit)="verifyCode()">
+        <label for="subbot-code">Código de seis dígitos</label>
+        <input id="subbot-code" class="input code-input" type="text" name="code" [(ngModel)]="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required>
+        <button class="button" type="submit" [disabled]="busy || code.length !== 6">{{ busy ? 'Verificando…' : 'Verificar y entrar' }}</button>
+        <button class="text-button" type="button" [disabled]="busy" (click)="step = 'phone'; code = ''">Cambiar número</button>
+      </form>
+      <p class="portal-note">El código de acceso vence en 5 minutos. Después, la sesión se conserva entre reinicios hasta que cierres sesión desde este portal. Nunca compartas el código de vinculación ni tus credenciales.</p>
+    </section>
+
+    <ng-container *ngIf="!loading && authenticated">
+      <div class="portal-heading">
+        <div><p class="eyebrow">PROPIETARIO VERIFICADO</p><h1>Tus subbots</h1><p class="muted">Cuenta vinculada al número {{ phone }}.</p></div>
+        <span class="count-label">{{ sessions.length }} sesiones</span>
+      </div>
+
+      <section class="portal-card">
+        <label for="subbot-link-method">Método de vinculación</label>
+        <select id="subbot-link-method" class="input" [(ngModel)]="linkMethod">
+          <option value="code">Código de 8 caracteres</option>
+          <option value="qr">Código QR</option>
+        </select>
+        <p class="portal-note">Elige cómo quieres vincular la cuenta. El propietario aún debe autorizar el uso del subbot.</p>
+      </section>
+
+      <section *ngIf="!sessions.length" class="portal-card">
+        <h2>Vincula tu cuenta</h2>
+        <p class="muted">El subbot usará las funciones disponibles del bot principal y tendrá su propia sesión de WhatsApp.</p>
+        <button class="button" [disabled]="busy || !canCreate" (click)="createSession()">{{ busy ? 'Preparando…' : linkMethod === 'qr' ? 'Crear y mostrar QR' : 'Crear y obtener código de 8 caracteres' }}</button>
+        <p *ngIf="!canCreate" class="portal-note">El propietario del bot desactivó temporalmente la creación de subbots.</p>
+        <div *ngIf="qrCode" class="pairing-code"><span>ESCANEA EL QR · VENCE EN 5 MINUTOS</span><img class="pairing-qr" [src]="qrCode" alt="Código QR de vinculación"></div>
+        <div *ngIf="pairingCode" class="pairing-code"><span>CÓDIGO DE 8 CARACTERES · VENCE EN 5 MINUTOS</span><strong>{{ pairingCode }}</strong></div>
+      </section>
+
+      <section *ngFor="let session of sessions" class="portal-card subbot-session">
+        <div class="portal-heading">
+          <div><p class="eyebrow">SESIÓN</p><h2>{{ session.ownerPhone }}</h2><p class="muted">ID: {{ session.id }}</p></div>
+          <span class="status-pill" [class.status-down]="session.status !== 'open' || !session.authorized">{{ session.authorized ? statusLabel(session.status) : 'Esperando autorización' }}</span>
+        </div>
+        <p *ngIf="!session.authorized" class="inline-warning">El subbot está vinculado, pero no procesará mensajes ni comandos hasta que el propietario autorice su uso.</p>
+        <p *ngIf="session.lastError" class="inline-warning">{{ session.lastError }}</p>
+        <div class="subbot-controls">
+          <button *ngIf="session.status === 'stopped' || session.status === 'closed' || session.status === 'error'" class="button" [disabled]="busy" (click)="action(session, 'enable')">Iniciar</button>
+          <button *ngIf="session.status === 'pending' || session.status === 'logged-out'" class="button" [disabled]="busy" (click)="createSession()">{{ linkMethod === 'qr' ? 'Solicitar QR' : 'Solicitar código de 8 caracteres' }}</button>
+          <button *ngIf="session.status === 'open' || session.status === 'connecting'" class="button secondary" [disabled]="busy" (click)="action(session, 'stop')">Detener</button>
+          <button *ngIf="session.status !== 'pending' && session.status !== 'logged-out' && session.status !== 'stopped'" class="button secondary" [disabled]="busy" (click)="action(session, 'restart')">Reiniciar</button>
+          <button class="button danger" [disabled]="busy" (click)="action(session, 'remove')">Desvincular y eliminar</button>
+        </div>
+        <div *ngIf="qrCode" class="pairing-code"><span>ESCANEA EL QR · VENCE EN 5 MINUTOS</span><img class="pairing-qr" [src]="qrCode" alt="Código QR de vinculación"></div>
+        <div *ngIf="pairingCode" class="pairing-code"><span>CÓDIGO DE 8 CARACTERES · VENCE EN 5 MINUTOS</span><strong>{{ pairingCode }}</strong></div>
+        <section class="feature-settings">
+          <h3>Prefijo de comandos</h3>
+          <div class="subbot-controls"><input class="input" maxlength="8" [(ngModel)]="prefixDraft" aria-label="Prefijo de comandos"><button class="button secondary" [disabled]="busy" (click)="saveSettings(session)">Guardar</button></div>
+        </section>
+        <section class="feature-settings">
+          <h3>Comandos habilitados</h3>
+          <div class="command-list">
+            <article *ngFor="let command of commands" class="command-row">
+              <span class="command-icon">⌘</span>
+              <div class="person-detail"><strong>{{ command.name }}</strong><small>{{ command.description || 'Sin descripción.' }}</small></div>
+              <label class="toggle-label"><input type="checkbox" [checked]="session.commands[command.name] !== false" [disabled]="busy" (change)="setCommand(session, command.name, $any($event.target).checked)"> Activar</label>
+            </article>
+          </div>
+        </section>
+      </section>
+    </ng-container>
+  </section>
+</main>

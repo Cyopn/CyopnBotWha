@@ -65,6 +65,6 @@ module.exports.run = async (sock, msg, args) => {
 module.exports.config = {
 	name: `tagall`,
 	alias: [`tag`],
-	type: `misc`,
+	type: `group`,
 	description: `Menciona a todos los miembros del grupo con un mensaje personalizado.`,
 };

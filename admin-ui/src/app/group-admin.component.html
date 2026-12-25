@@ -4,7 +4,10 @@
       <span class="brand-mark">C</span>
       <span><strong>CyopnBot</strong><small>ADMINISTRACIÓN DE GRUPOS</small></span>
     </a>
-    <button *ngIf="authenticated" class="button secondary" [disabled]="busy" (click)="logout()">Cerrar sesión</button>
+    <div class="portal-header-actions">
+      <a class="button secondary" href="/">Portal principal</a>
+      <button *ngIf="authenticated" class="button secondary" [disabled]="busy" (click)="logout()">Cerrar sesión</button>
+    </div>
   </header>
 
   <section class="portal-content">
